@@ -35,7 +35,7 @@ int iniciar_servidor(char *puerto, t_log *logger)
     if(listenRet  == -1)
     {
         log_error(logger, "ERROR en la funcion listen.");
-    }if else (listenRet == 0)
+    }else if(listenRet == 0)
     {
         log_trace(logger, "Servidor listo para escuchar clientes.");
     }
@@ -137,7 +137,7 @@ int crear_conexion(char *ip, char* puerto, t_log *logger)
 	int connectRet = connect(socket_cliente, server_info->ai_addr, server_info->ai_addrlen);
 	if(connectRet == -1)
 	{
-	log_error(logger,"ERROR en la funcion connect.")
+	log_error(logger,"ERROR en la funcion connect.");
 	}
 	freeaddrinfo(server_info);
 
@@ -182,14 +182,14 @@ void enviar_mensaje(char* mensaje, int socket_cliente)
 }
 
 //OK.
-t_buffer crear_buffer()
+t_buffer * crear_buffer()
 {
 	t_buffer *buffer = malloc(sizeof(t_buffer));
 
 	assert(buffer != NULL); //Comprobar que no sea nulo.
 
-	paquete->buffer->size = 0;
-	paquete->buffer->stream = NULL;
+	buffer->size = 0;
+	buffer->stream = NULL;
 	
 	return buffer;
 }
