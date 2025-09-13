@@ -1,6 +1,6 @@
 #include <../../utils/src/comunicacion.h>
 
-#define BLOCK_SIZE 3 // num random pero fijo
+#define BLOCK_SIZE 128 
 
 int main(int argc, char* argv[]) {
     //saludar("storage")
@@ -19,7 +19,7 @@ int main(int argc, char* argv[]) {
     // Aca le manda al worker el tamaño del bloque (en teoria)
     int block_tam= BLOCK_SIZE;
     send(cliente_fd, &block_tam, sizeof(int), 0);
-    log_info(logger, "## BLOCK_SIZE enviado: %d", BLOCK_SIZE);
+    log_info(logger, "## Tamaño del bloque enviado: %d", BLOCK_SIZE);
 
 //cerramos todo
     close(cliente_fd); //nota interna: siempre se cierra primero el cliente y despues el servidor, pa evitar problemas

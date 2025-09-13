@@ -25,7 +25,12 @@ int main(int argc, char* argv[]) {
         log_error(logger, "No se pudo conectar al Master, que lastima :C");
         return 1;
     }
-    log_info(logger, ">> Master conectado! soy el worker num 1 ");
+    log_info(logger, ">> Master conectado!");
+
+    //Para que el master pueda saber que quien se conecta es un worker, le envia un entero
+    int tipo= 1;
+    send(fd_master, &tipo, sizeof(int),0);
+
 
 //LE envio el id al master
   int id_worker=1; //cada id es unico
