@@ -17,7 +17,8 @@ int main(int argc, char* argv[]) {
 //nota interna: como diferencia un worker de un master, por ej? habria que agregar algun protocolo para que rechace conexiones que no sean workers?
 
     // Aca le manda al worker el tamaño del bloque (en teoria)
-    send(cliente_fd, &BLOCK_SIZE, sizeof(int), 0);
+    int block_tam= BLOCK_SIZE;
+    send(cliente_fd, &block_tam, sizeof(int), 0);
     log_info(logger, "## BLOCK_SIZE enviado: %d", BLOCK_SIZE);
 
 //cerramos todo

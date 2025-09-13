@@ -22,5 +22,22 @@ config_master = iniciar_config("cliente-master.config");
         log_info(logger_master,"Esperando a que se conecten clientes...");
         esperar_cliente(server_master, logger_master);
     }
+    while (1){
+        int cliente_fd = esperar_cliente(server_master, logger_master);
+        if(cliente_fd == -1){
+            log_error(logger_master, "Error al aceptar aceptar al cliente");
+            continue;
+        }
+
+        int tipo;
+        recv(cliente_fd, &tipo, sizeof(int), MSG_WAITALL);
+
+        if(tipo==1){ //significa que se conecto un worker
+        int worker_id;
+        recv(cliente_fd, &worker_id, sizeof(int),MSG_WAITALL);
+        log_info(logger_master, "Conectado al worker %d", worker_id);
+ 
+        }
+    }
 
 }
