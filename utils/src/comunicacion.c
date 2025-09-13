@@ -82,12 +82,16 @@ void* recibir_buffer(int* size, int socket_cliente)
 	return buffer;
 }
 
-void recibir_mensaje(int socket_cliente, t_log *logger)
+char* recibir_mensaje(int socket_cliente, t_log *logger)
 {
 	int size;
+	// La función recibir_buffer no está definida en el código que me pasaste,
+	// pero asumo que existe y funciona así.
 	char* buffer = recibir_buffer(&size, socket_cliente);
-	log_info(logger, "Recibi lo siguiente: %s", buffer);
-	free(buffer);
+	if (size > 0) {
+		log_info(logger, "Me llego el mensaje: %s", buffer);
+	}
+	return buffer;
 }
 
 //OK.
@@ -198,7 +202,7 @@ t_paquete* crear_paquete(op_code codigo)
 {
 	t_paquete* paquete = malloc(sizeof(t_paquete));
 	paquete->codigo_operacion = codigo;
-	paquete->buffer = crearBuffer();
+	paquete->buffer = crear_buffer();
 	return paquete;
 }
 //OK.
@@ -233,4 +237,30 @@ void eliminar_paquete(t_paquete* paquete)
 void liberar_conexion(int socket_cliente)
 {
 	close(socket_cliente);
+}
+
+
+t_log *iniciar_logger(char *nombreArchivo, char *nombreProceso, bool consolaActiva, t_log_level nivelLog)
+{
+	t_log *nuevo_logger;
+	nuevo_logger = log_create(nombreArchivo, nombreProceso, consolaActiva, nivelLog);
+	if (nuevo_logger == NULL)
+	{
+		printf("El logger de %s no se creo correctamente\n", nombreProceso);
+		exit(1);
+	}
+
+	return nuevo_logger;
+}
+
+t_config *iniciar_config(char *direccion_config)
+{
+	t_config *nuevo_config = config_create(direccion_config);
+	if (nuevo_config == NULL)
+	{
+		printf("No se creo la config");
+		exit(2);
+	}
+
+	return nuevo_config;
 }

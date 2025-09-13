@@ -8,8 +8,12 @@
 #include<unistd.h>
 #include<netdb.h>
 #include<commons/log.h>
+#include<commons/string.h>
+#include<commons/config.h>
+#include<readline/readline.h>
 #include<commons/collections/list.h>
 #include<string.h>
+#include<assert.h>
 
 //Codigos de operación.
 typedef enum
@@ -33,11 +37,15 @@ typedef struct
 } t_paquete;
 
 extern t_log* logger;
+extern t_config config;
+
+t_log *iniciar_logger(char *nombreArchivo, char *nombreProceso, bool consolaActiva, t_log_level nivelLog);
+t_config *iniciar_config(char *direccion_config);
 
 void* recibir_buffer(int*, int);
 //Funciones cliente.
-int crear_conexion(char* ip, char* puerto);
-char enviar_mensaje(char* mensaje, int socket_cliente);
+int crear_conexion(char* ip, char* puerto, t_log* logger);
+void enviar_mensaje(char* mensaje, int socket_cliente);
 
 void agregar_a_paquete(t_paquete* paquete, void* valor, int tamanio);
 void enviar_paquete(t_paquete* paquete, int socket_cliente);
