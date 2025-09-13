@@ -41,6 +41,7 @@ extern t_config* config;
 
 t_log *iniciar_logger(char *nombreArchivo, char *nombreProceso, bool consolaActiva, t_log_level nivelLog);
 t_config *iniciar_config(char *direccion_config);
+void terminar_programa(int conexion, t_log *logger, t_config *config);
 
 void* recibir_buffer(int*, int);
 //Funciones cliente.
