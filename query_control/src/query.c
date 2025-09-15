@@ -5,7 +5,6 @@ t_config* config_query;
 
 int main(int argc, char* argv[])
 {
-
 /*	
 	if (argc < 4) {
         printf("Uso: %s [archivo_config] [archivo_query] [prioridad]\n", argv[0]);
@@ -40,13 +39,11 @@ int main(int argc, char* argv[])
 
 	int tipo = 2;  // le avisa al master "che, soy un query"
 
-     send(conexion, &tipo, sizeof(int), 0);
+    send(conexion, &tipo, sizeof(int), 0);
 
 	log_info(logger_query, "## Solicitud de envio de Query: %s, prioridad: %d", config_query, num);
-
-   send(conexion, config_query, strlen(config_query) + 1, 0); // envia el path
-   send(conexion, &num,sizeof(int),0); //despues envia la prioridad
-
+	send(conexion, config_query, strlen(config_query) + 1, 0); // envia el path
+	send(conexion, &num,sizeof(int),0); //despues envia la prioridad
 
 	terminar_programa(conexion, logger_query, config_query);
 	
