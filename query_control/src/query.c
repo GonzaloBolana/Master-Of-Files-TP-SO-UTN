@@ -5,7 +5,7 @@ t_config* config_query;
 
 int main(int argc, char* argv[])
 {
-/*	
+/*
 	if (argc < 4) {
         printf("Uso: %s [archivo_config] [archivo_query] [prioridad]\n", argv[0]);
     }
