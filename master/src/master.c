@@ -1,4 +1,5 @@
 #include <../../utils/src/comunicacion.h>
+#include <pthread.h>
 
 t_log* logger_master; //Chequear bien el tema de los extenr logger y config. Porque globalmente no me funciono con logger y config.
 t_config* config_master;
@@ -124,5 +125,31 @@ void query_conexion(int cliente_fd){
         log_info(logger_master, "## Se envía la Query %d al Worker %d", query_id, worker_id);
 
         enviar_mensaje("QUERY_ASSIGNED", cliente_fd);
+
+        // Crear hilo para redirigir mensajes Worker -> Query
+        pthread_t thread;
+        struct forward_args {
+            int fd_worker;
+            int fd_query;
+        };
+        struct forward_args* args = malloc(sizeof(struct forward_args));
+        args->fd_worker = fd_worker;
+        args->fd_query = cliente_fd;
+
+        pthread_create(&thread, NULL, (void*)forward_worker_to_query, args);
+        pthread_detach(thread);
     }
+}
+
+void* forward_worker_to_query(void* arg) {
+    struct forward_args* args = (struct forward_args*)arg;
+
+    while (1) {
+        char* msg = recibir_mensaje(args->fd_worker, logger_master);
+        if (!msg) break; // worker desconectado
+        enviar_mensaje(msg, args->fd_query);
+        free(msg);
+    }
+    free(arg);
+    return NULL;
 }
