@@ -8,11 +8,18 @@ t_config* config_master;
 
 void worker_conexion(int cliente_fd);
 void query_conexion(int cliente_fd);
+void* forward_worker_to_query(void* arg);
+
 typedef struct {
     int fd;
     int worker_id;
     bool ocupado;
 } t_worker_entry;
+
+struct forward_args {
+            int fd_worker;
+            int fd_query;
+};
 
 t_worker_entry workers[MAX_WORKERS];
 int workers_count = 0;
@@ -127,15 +134,11 @@ void query_conexion(int cliente_fd){
         enviar_mensaje("QUERY_ASSIGNED", cliente_fd);
 
         // Crear hilo para redirigir mensajes Worker -> Query
-        pthread_t thread;
-        struct forward_args {
-            int fd_worker;
-            int fd_query;
-        };
         struct forward_args* args = malloc(sizeof(struct forward_args));
         args->fd_worker = fd_worker;
         args->fd_query = cliente_fd;
 
+        pthread_t thread;
         pthread_create(&thread, NULL, (void*)forward_worker_to_query, args);
         pthread_detach(thread);
     }
@@ -150,6 +153,6 @@ void* forward_worker_to_query(void* arg) {
         enviar_mensaje(msg, args->fd_query);
         free(msg);
     }
-    free(arg);
+    free(args);
     return NULL;
 }

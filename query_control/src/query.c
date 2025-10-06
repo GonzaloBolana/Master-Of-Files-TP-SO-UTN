@@ -9,6 +9,9 @@ int main(int argc, char* argv[])
 
 	// int conexion;
 	// int num=1;
+	
+	//*COMANDO PARA DEBUGGEAR DEBAJO:
+	//./query_control ./src/archivo_config ./src/demo.qry 5
 
 	if (argc < 4) {
         printf("Uso: %s [archivo_config] [archivo_query] [prioridad]\n", argv[0]);
@@ -36,13 +39,17 @@ int main(int argc, char* argv[])
 
 	//Conectando con master
 	int conexion_master = crear_conexion(ip_master, puerto_master, logger_query);
-	if (conexion_master == -1) {
-        log_error(logger_query, "No se pudo conectar al Master");
-        return EXIT_FAILURE;
-    }
-
+	if (conexion_master != -1) 
+	{
+	
 	log_info(logger_query, "## Conexión al Master exitosa. IP: %s, Puerto: %s", ip_master, puerto_master);
-
+        
+    }else
+	{
+		log_error(logger_query, "No se pudo conectar al Master");
+        return EXIT_FAILURE;
+	}
+	
 	//Avisa al master tipo de cliente 2 (2 = query)
 	int tipo = 2;
     send(conexion_master, &tipo, sizeof(int), 0);
