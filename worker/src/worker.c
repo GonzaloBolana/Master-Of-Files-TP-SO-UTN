@@ -17,8 +17,8 @@ int main(int argc, char* argv[])
 
     char * ip_storage = config_get_string_value(config_worker,"IP_STORAGE");
     char * puerto_storage = config_get_string_value(config_worker,"PUERTO_STORAGE");
-    char * tam_memoria = config_get_int_value(config_worker,"TAM_MEMORIA");
-    char * retardo_memoria = config_get_int_value(config_worker,"RETARDO_MEMORIA"); 
+    int tam_memoria = config_get_int_value(config_worker,"TAM_MEMORIA");
+    int retardo_memoria = config_get_int_value(config_worker,"RETARDO_MEMORIA"); 
     char * algorithm_reempl = config_get_string_value(config_worker,"ALGORITMO_REEMPLAZO");
     char * path_queries = config_get_string_value(config_worker,"PATH_QUERIES");
 
