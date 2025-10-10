@@ -1,26 +1,40 @@
 #include <query.h>
 #include <../../utils/src/comunicacion.h>
 
+/* 
+COMANDO PARA DEBUGGEAR DEBAJO:
+./bin/query_control ./src/archivo_config ./src/demo.qry 5 
+*/
+
 t_log *logger_query;
 t_config* config_query;
 
 int main(int argc, char* argv[])
 {
+	char* archivo_config;
+    char* archivo_query;
+    int prioridad;
 
-	// int conexion;
-	// int num=1;
-	
-	//*COMANDO PARA DEBUGGEAR DEBAJO:
-	//./query_control ./src/archivo_config ./src/demo.qry 5
-
-	if (argc < 4) {
-        printf("Uso: %s [archivo_config] [archivo_query] [prioridad]\n", argv[0]);
-		return EXIT_FAILURE;
+    // Si no se pasan argumentos → modo debug
+    if (argc < 4) {
+        printf("⚙️  Modo debug activado (sin argumentos)\n");
+        archivo_config = "./src/archivo_config";
+        archivo_query  = "./src/demo.qry";
+        prioridad      = 5;
+    } else {
+        archivo_config = argv[1]; 
+        archivo_query  = argv[2];
+        prioridad      = atoi(argv[3]);
     }
+	//DESPUES DESCOMENTAR
+	// if (argc < 4) {
+    //     printf("Uso: %s [archivo_config] [archivo_query] [prioridad]\n", argv[0]);
+	// 	return EXIT_FAILURE;
+    // }
 	
-	char* archivo_config = argv[1];
-    char* archivo_query = argv[2];
-    int prioridad = atoi(argv[3]);
+	// char* archivo_config = argv[1]; 
+    // char* archivo_query = argv[2];
+    // int prioridad = atoi(argv[3]);
 
 	//Iniciando logger
 	logger_query = iniciar_logger("Query.log", "QUERY-LOG", 1, LOG_LEVEL_INFO);
@@ -54,8 +68,14 @@ int main(int argc, char* argv[])
 	int tipo = 2;
     send(conexion_master, &tipo, sizeof(int), 0);
 
-	//ENviar path al query
+	//Enviar path al query
 	send(conexion_master, archivo_query, 256, 0);
+/*
+	t_paquete* paquete = crear_paquete(MENSAJE);
+	agregar_a_paquete(paquete, archivo_query, strlen(archivo_query)+1); // incluimos \0
+	enviar_paquete(paquete, conexion_master);
+	eliminar_paquete(paquete);
+*/
 	send(conexion_master, &prioridad, sizeof(int), 0);
 	
 	log_info(logger_query, "## Solicitud de envio de Query: %s, prioridad: %d", archivo_query, prioridad);

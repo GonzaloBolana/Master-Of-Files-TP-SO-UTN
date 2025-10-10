@@ -190,6 +190,7 @@ t_buffer * crear_buffer()
 {
 	t_buffer *buffer = malloc(sizeof(t_buffer));
 
+	if (!buffer) { printf("No se pudo reservar buffer\n"); exit(1); }
 	assert(buffer != NULL); //Comprobar que no sea nulo.
 
 	buffer->size = 0;
@@ -208,7 +209,16 @@ t_paquete* crear_paquete(op_code codigo)
 //OK.
 void agregar_a_paquete(t_paquete* paquete, void* valor, int tamanio)
 {
+	    if (!paquete || !paquete->buffer) {
+        printf("Error: paquete o buffer NULL\n");
+        return;
+    }
+
 	paquete->buffer->stream = realloc(paquete->buffer->stream, paquete->buffer->size + tamanio + sizeof(int));
+    if (!paquete->buffer->stream) {
+        printf("Error: no se pudo reallocar memoria\n");
+        return;
+    }
 	memcpy(paquete->buffer->stream + paquete->buffer->size, &tamanio, sizeof(int));
 	memcpy(paquete->buffer->stream + paquete->buffer->size + sizeof(int), valor, tamanio);
 

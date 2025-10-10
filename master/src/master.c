@@ -106,6 +106,14 @@ void query_conexion(int cliente_fd){
     recv(cliente_fd, path_query, sizeof(path_query), MSG_WAITALL);
     recv(cliente_fd, &prioridad, sizeof(int), MSG_WAITALL);
 
+/*
+    // Recibir el paquete con path
+    t_list* lista = recibir_paquete(cliente_fd);
+    char* path_query = list_get(lista, 0); // primer elemento de la lista
+
+    // Recibir prioridad normalmente
+    recv(cliente_fd, &prioridad, sizeof(int), MSG_WAITALL);
+*/
     int query_id = query_id_global++;
 
     log_info(logger_master,

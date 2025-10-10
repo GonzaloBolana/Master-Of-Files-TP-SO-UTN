@@ -53,13 +53,13 @@ int main(int argc, char* argv[])
     send(fd_master, &tipo, sizeof(int),0);
 
 
-//LE envio el id al master
-  int id_worker=1; //cada id es unico
+    //LE envio el id al master
+    int id_worker=1; //cada id es unico
      send(fd_master, &id_worker, sizeof(int),0);
-log_info(logger_worker,"ID enviado, esperando confirmación");
+    log_info(logger_worker,"ID enviado, esperando confirmación");
 
-//Aca el master le deberia enviar la info del query
-char* path_query = recibir_mensaje(fd_master, logger_worker); 
+    //Aca el master le deberia enviar la info del query
+    char* path_query = recibir_mensaje(fd_master, logger_worker); 
     if (path_query == NULL) {
         log_error(logger_worker, "Error al recibir path de Query desde Master");
         terminar_programa(fd_master, logger_worker, config_worker);
@@ -71,10 +71,10 @@ char* path_query = recibir_mensaje(fd_master, logger_worker);
     recv(fd_master, &prioridad, sizeof(int), MSG_WAITALL);
     recv(fd_master, &query_id, sizeof(int), MSG_WAITALL);
 
- log_info(logger_worker, "## Query %d: Se recibe la Query. El path de operaciones es: %s - Prioridad: %d",
+    log_info(logger_worker, "## Query %d: Se recibe la Query. El path de operaciones es: %s - Prioridad: %d",
              query_id, path_query, prioridad);
 
-    ejecutar_query(path_query, fd_master, query_id);
+    void ejecutar_query(path_query, fd_master, query_id);
 
     free(path_query);
 

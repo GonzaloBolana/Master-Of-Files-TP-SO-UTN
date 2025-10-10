@@ -6,18 +6,18 @@
 t_log *logger_storage;
 t_config* config_storage;
 
-int iniciar_servidor(char* puerto);
 void atender_worker(int socket_worker, int id_worker, int block_size);
 
-int main(int argc, char* argv[]) {
+int main(int argc, char* argv[]) 
+{
     //saludar("storage")
 
-   logger_storage = iniciar_logger("Storage.log", "STORAGE-LOG Inicializado", 1, LOG_LEVEL_INFO);
+    logger_storage = iniciar_logger("Storage.log", "STORAGE-LOG Inicializado", 1, LOG_LEVEL_INFO);
     config_storage = iniciar_config("storage.config");
     int block_size = config_get_int_value(config_storage, "BLOCK_SIZE");
     char* puerto_escucha = config_get_string_value(config_storage, "PUERTO_ESCUCHA");
     log_info(logger_storage, "## STORAGE inicializado - Puerto: %s - BLOCK_SIZE: %d", puerto_escucha, block_size);
-    int server_fd = iniciar_servidor(puerto_escucha);  //IP y puerto sacados de la seccion de arch de config en Storage-consignas
+    int server_fd = iniciar_servidor(puerto_escucha, logger_storage);  //IP y puerto sacados de la seccion de arch de config en Storage-consignas
     
     if (server_fd == -1) {
         log_error(logger_storage, "Error al iniciar servidor Storage.");

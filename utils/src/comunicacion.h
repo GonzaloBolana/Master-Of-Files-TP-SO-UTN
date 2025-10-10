@@ -22,6 +22,15 @@ typedef enum
 	PAQUETE
 }op_code; 
 
+
+typedef enum {
+	NEW, READY, EXEC, EXIT
+} t_estado;
+
+typedef enum {
+	FIFO, 
+} t_algoritmoPlanificacion;
+
 //Buffer (Empaqueta)
 typedef struct
 {
