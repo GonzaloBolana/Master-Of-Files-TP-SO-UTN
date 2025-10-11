@@ -228,8 +228,22 @@ t_buffer * crear_buffer()
 t_paquete* crear_paquete(op_code codigo)
 {
 	t_paquete* paquete = malloc(sizeof(t_paquete));
+	  // VERIFICACIÓN AÑADIDA
+    if (paquete == NULL) {
+        // Informamos del error y devolvemos NULL para que el llamador lo maneje.
+        perror("Error al alocar memoria para el paquete");
+        return NULL; 
+    }
 	paquete->codigo_operacion = codigo;
 	paquete->buffer = crear_buffer();
+
+	    // Ahora también es buena idea verificar el buffer
+    if (paquete->buffer == NULL) {
+        perror("Error: crear_buffer falló");
+        free(paquete); // Liberamos la memoria que sí se pudo alocar
+        return NULL;
+    }
+
 	return paquete;
 }
 //OK.

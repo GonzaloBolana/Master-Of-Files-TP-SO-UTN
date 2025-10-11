@@ -2,6 +2,7 @@
 #define SRC_UTILS_INCLUDE_COMUNICACION_H_
 
 #include<stdio.h>
+#include<stddef.h>
 #include<stdlib.h>
 #include<sys/socket.h>
 #include<signal.h>
@@ -87,6 +88,7 @@ void agregar_a_paquete(t_paquete* paquete, void* valor, int tamanio);
 void enviar_paquete(t_paquete* paquete, int socket_cliente);
 void liberar_conexion(int socket_cliente);
 void eliminar_paquete(t_paquete* paquete);
+t_paquete* crear_paquete(op_code codigo);
 
 
 

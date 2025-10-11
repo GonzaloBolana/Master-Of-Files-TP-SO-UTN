@@ -100,11 +100,16 @@ void worker_conexion(int cliente_fd){
 }
 
 void query_conexion(int cliente_fd){
-    char path_query[256] = {0}; // inicialización en 0
+   // char path_query[256] = {0}; // inicialización en 0
     int prioridad;
 
-    recv(cliente_fd, path_query, sizeof(path_query), MSG_WAITALL);
-    recv(cliente_fd, &prioridad, sizeof(int), MSG_WAITALL);
+    //recv(cliente_fd, path_query, sizeof(path_query), MSG_WAITALL);
+    //recv(cliente_fd, &prioridad, sizeof(int), MSG_WAITALL);
+    if (recv(cliente_fd, &prioridad, sizeof(int), MSG_WAITALL) <= 0) {
+        log_error(logger_master, "No se pudo recibir la prioridad de la Query.");
+        close(cliente_fd);
+        return;
+    }
 
 /*
     // Recibir el paquete con path
@@ -114,11 +119,26 @@ void query_conexion(int cliente_fd){
     // Recibir prioridad normalmente
     recv(cliente_fd, &prioridad, sizeof(int), MSG_WAITALL);
 */
+    op_code codigo = recibir_operacion(cliente_fd);
+    if (codigo != QUERY_INSTRUCCION) {
+        log_error(logger_master, "Se esperaba un paquete de instrucciones de Query, pero se recibió el código: %d", codigo);
+        close(cliente_fd);
+        return;
+    }
+
+    t_list* instrucciones = recibir_paquete(cliente_fd);
+    if (instrucciones == NULL || list_is_empty(instrucciones)) {
+        log_error(logger_master, "El paquete de instrucciones de la Query está vacío o es inválido.");
+        close(cliente_fd);
+        return;
+    }
+
+
     int query_id = query_id_global++;
 
     log_info(logger_master,
-    "## Se conectó un Query Control para ejecutar la Query %s con prioridad %d - Id asignado: %d.",
-    path_query, prioridad, query_id);
+    "## Se conectó un Query Control para ejecutar la Query %d con prioridad %d - Id asignado: %d.",
+    list_size(instrucciones), prioridad, query_id);
 
     int idx_worker = -1;
     for (int i = 0; i < MAX_WORKERS; i++) {
@@ -133,7 +153,14 @@ void query_conexion(int cliente_fd){
         int fd_worker = workers[idx_worker].fd;
         int worker_id = workers[idx_worker].worker_id;
 
-        enviar_mensaje(path_query, fd_worker);
+        t_paquete* paquete_para_worker = crear_paquete(QUERY_INSTRUCCION);
+         for (int i = 0; i < list_size(instrucciones); i++) {
+            char* instruccion = list_get(instrucciones, i);
+            agregar_a_paquete(paquete_para_worker, instruccion, strlen(instruccion) + 1);
+        }
+        enviar_paquete(paquete_para_worker, fd_worker);
+        eliminar_paquete(paquete_para_worker);
+        
         send(fd_worker, &prioridad, sizeof(int), 0);
         send(fd_worker, &query_id, sizeof(int), 0);
 

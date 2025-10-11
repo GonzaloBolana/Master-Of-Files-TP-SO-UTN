@@ -89,10 +89,11 @@ int main(int argc, char* argv[])
     }
 
     log_info(logger_query, "Archivo .qry leído correctamente (%d instrucciones)", list_size(instrucciones));
-
 	send(conexion_master, &prioridad, sizeof(int), 0);
 
-	// Ahora enviamos las instrucciones en un paquete QUERY_INSTRUCCIONES
+	
+	printf("[query.c] Offset de buffer: %zu\n", offsetof(t_paquete, buffer));
+	// Ahora enviamos las instrucciones en un paquete QUERY_INSTRUCCION
     t_paquete* paquete = crear_paquete(QUERY_INSTRUCCION);
 	if (paquete->buffer == NULL) {
     printf("❌ ERROR: el buffer no fue creado correctamente\n");
@@ -107,7 +108,7 @@ int main(int argc, char* argv[])
 	enviar_paquete(paquete, conexion_master);
     eliminar_paquete(paquete);
 	
-	log_info(logger_query, "## Solicitud de envio de Query: %s, prioridad: %d", list_size(instrucciones), prioridad);
+	log_info(logger_query, "## Solicitud de envio de Query: %d, prioridad: %d", list_size(instrucciones), prioridad);
 
 	list_destroy_and_destroy_elements(instrucciones, free);
 

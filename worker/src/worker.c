@@ -2,6 +2,7 @@
 
 t_log* logger_worker;
 t_config* config_worker;
+void ejecutar_instrucciones(t_list* instrucciones, int socket_master, int query_id);
 
 int main(int argc, char* argv[]) 
 {
@@ -58,7 +59,33 @@ int main(int argc, char* argv[])
      send(fd_master, &id_worker, sizeof(int),0);
     log_info(logger_worker,"ID enviado, esperando confirmación");
 
+    while(1)
+    {
+    // 1. Espera a que el Master envíe un paquete    
+    op_code codigo = recibir_operacion(fd_master);
+    if (codigo != QUERY_INSTRUCCION) {
+        log_error(logger_worker, "Se esperaba un paquete de instrucciones, se recibió el código: %d", codigo);
+        continue; // Espera al siguiente mensaje válido
+    
+    //Recibe paquetes en orden correcto
+    t_list* instrucciones = recibir_paquete(fd_master);
+    int prioridad, query_id;
+    recv(fd_master, &prioridad, sizeof(int), MSG_WAITALL);
+    recv(fd_master, &query_id, sizeof(int), MSG_WAITALL);
+
+    log_info(logger_worker, "## Query %d: Recibidas %d instrucciones con prioridad %d.",
+             query_id, list_size(instrucciones), prioridad);
+
+    // 3. Ejecuta las instrucciones desde la lista, no desde un archivo
+    ejecutar_instrucciones(instrucciones, fd_master, query_id);
+
+    // 4. Libera la memoria para la siguiente query
+    list_destroy_and_destroy_elements(instrucciones, free);
+    }
+    }
+
     //Aca el master le deberia enviar la info del query
+    /*
     char* path_query = recibir_mensaje(fd_master, logger_worker); 
     if (path_query == NULL) {
         log_error(logger_worker, "Error al recibir path de Query desde Master");
@@ -77,13 +104,39 @@ int main(int argc, char* argv[])
     void ejecutar_query(path_query, fd_master, query_id);
 
     free(path_query);
-
+*/
     terminar_programa(fd_master, logger_worker, config_worker);
 
     return 0;
 
 }
 
+void ejecutar_instrucciones(t_list* instrucciones, int socket_master, int query_id)
+{
+    for (int i = 0; i < list_size(instrucciones); i++) {
+        char* linea = (char*)list_get(instrucciones, i);
+
+        log_info(logger_worker, "## Query %d: EXEC - PC: %d - %s", query_id, i, linea);
+
+        if (strncmp(linea, "READ", 4) == 0) {
+            char* argumento = linea + 5; // Asume el formato "READ <argumento>"
+            char mensaje_respuesta[256];
+            snprintf(mensaje_respuesta, sizeof(mensaje_respuesta), "LECTURA:%s:ValorSimulado", argumento);
+            
+            // SIEMPRE usa tu función de paquetes para responder
+            enviar_mensaje(mensaje_respuesta, socket_master); 
+        }
+
+        // Agrega aquí la lógica para otras instrucciones como CREATE, WRITE, etc.
+
+        usleep(300000); // Simula que está trabajando
+    }
+    
+    // Notifica al Master que la query terminó, usando un paquete
+    enviar_mensaje("FINALIZADA:OK", socket_master);
+    log_info(logger_worker, "## Query %d: Finalizada.", query_id);
+}
+/*
 void ejecutar_query(const char* path_query, int socket_master, int query_id)
 {
     FILE* f = fopen(path_query, "r"); //abrir el archivo en modo lectura
@@ -116,3 +169,4 @@ void ejecutar_query(const char* path_query, int socket_master, int query_id)
     fclose(f);
     enviar_mensaje("FIN|Ejecución completada correctamente", socket_master);
 }
+*/
