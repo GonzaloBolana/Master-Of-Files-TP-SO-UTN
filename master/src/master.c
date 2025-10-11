@@ -1,11 +1,15 @@
 #include <../../utils/src/comunicacion.h>
 #include <pthread.h>
-
-t_log* logger_master; //Chequear bien el tema de los extenr logger y config. Porque globalmente no me funciono con logger y config.
-t_config* config_master;
-
+#include <semaphore.h>
 #define MAX_WORKERS 32
+#define READY 0
+#define EXEC 1
+#define EXIT 2
 
+
+
+og* logger_master; //Chequear bien el tema de los extenr logger y config. Porque globalmente no me funciono con logger y config.
+t_config* config_master;
 void worker_conexion(int cliente_fd);
 void query_conexion(int cliente_fd);
 void* forward_worker_to_query(void* arg);
@@ -15,6 +19,14 @@ typedef struct {
     int worker_id;
     bool ocupado;
 } t_worker_entry;
+typedef struct {
+    int id;
+    char nombre[50];
+    t_list instrucciones;
+    char contenido[256];     // lo que contiene la query (ruta de archivo, etc.)
+    int socket_query_ctrl;   // socket con el cliente Query Control
+    estado_query_t estado;
+} query_t;
 
 struct forward_args {
             int fd_worker;
@@ -25,6 +37,9 @@ t_worker_entry workers[MAX_WORKERS];
 int workers_count = 0;
 static int query_id_global = 0; // contador de querys
 //int next_query_id = 0; no se usa 
+pthread_mutex_t mutex_cola = PTHREAD_MUTEX_INITIALIZER;
+sem_t sem_queries_ready;
+t_list* cola_ready = NULL;
 
 int main()
 {
@@ -45,7 +60,19 @@ int main()
         log_info(logger_master,"Esperando a que se conecten clientes...");
         esperar_cliente(server_master, logger_master);
     }
-    
+    //iniciar cola READY
+cola_ready=list_create();
+if(sem_init(&sem_querys_ready, 0,0) !=0){
+    log_error(logger_master, "Error inicializando semáforo del planificador");
+    exit(EXIT_FAILURE);
+}
+pthread_t hilo_plani;
+if (pthread_create(&hilo_plani, NULL, planificador_fifo, NULL) != 0) {
+    log_error(logger_master, "Error creando hilo planificador");
+    exit(EXIT_FAILURE);}
+    pthread_detach(hilo_plani);
+
+
     //WHILE PRICIPAL
     while (1)
     {
@@ -148,6 +175,9 @@ void query_conexion(int cliente_fd){
     if (idx_worker == -1) {
         enviar_mensaje("NO_WORKER_AVAILABLE", cliente_fd);
         log_info(logger_master, "No hay workers libres para la Query %d", query_id);
+        //Si n hay workers disponibles, tiene que sumarlo a la cola de READY (Fifo)
+       list_add(cola_ready, cliente_fd);
+
     }else {
         workers[idx_worker].ocupado = true;
         int fd_worker = workers[idx_worker].fd;

@@ -3,6 +3,7 @@ ESTADOS:READY->EXE->EXIT/TERMINADO
 ALGORITMOS:FIFO & SJF con desalojo, prioridad y aging (NO HRRN)
 */
 #include <stdio.h>
+#include <commons/collections/list.h>
 #include <stdlib.h>
 #include <string.h>
 #include <pthread.h>
@@ -22,6 +23,7 @@ typedef enum {
 typedef struct {
     int id;
     char nombre[50];
+    t_list instrucciones;
     char contenido[256];     // lo que contiene la query (ruta de archivo, etc.)
     int socket_query_ctrl;   // socket con el cliente Query Control
     estado_query_t estado;
