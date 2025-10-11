@@ -6,7 +6,7 @@
 #include<sys/socket.h>
 #include<signal.h>
 #include<unistd.h>
-#include<netdb.h>
+#include<netdb.h> 
 #include<commons/log.h>
 #include<commons/string.h>
 #include<commons/config.h>
@@ -16,19 +16,45 @@
 #include<assert.h>
 
 //Codigos de operación.
+
+typedef struct {
+    char* comando;     // Ej: "WRITE", "CREATE", "DELETE"
+    char* tabla;       // Ej: "MATERIAS:BASE"
+    int parametro1;    // Ej: 0 (o -1 si no aplica)
+    char* parametro2;  // Ej: "SISTEMAS_OPERATIVOS" o NULL
+} t_instruccion;
+
 typedef enum
 {
+	//Generales
 	MENSAJE,
-	PAQUETE
+	PAQUETE, 
+	//Para Query
+	QUERY_INSTRUCCION, 
+	QUERY_RESULTADO,
+	//Para Worker
+	WORKER_STATUS, 
+	WORKER_FIN
 }op_code; 
 
+typedef enum {
+	CREATE,
+	TRUNCATE,
+	WRITE,
+	READ,
+	TAG,
+	COMMIT,
+	FLUSH,
+	DELETE,
+	END
+} t_operacion;
 
 typedef enum {
-	NEW, READY, EXEC, EXIT
+	READY, EXEC, EXIT
 } t_estado;
 
-typedef enum {
-	FIFO, 
+typedef enum { //FIFO y Prioridades con Aging.
+	FIFO, PCA
 } t_algoritmoPlanificacion;
 
 //Buffer (Empaqueta)
@@ -73,6 +99,9 @@ char* recibir_mensaje(int socket_cliente, t_log *logger);
 op_code recibir_operacion(int);
 
 
+//SERIALIZACION.
 
+t_list* recibir_instrucciones(int socket_cliente);
+void agregar_instruccion_a_paquete(t_paquete* paquete, t_instruccion* instruccion);
 
 #endif 

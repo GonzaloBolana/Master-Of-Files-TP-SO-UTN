@@ -1,5 +1,31 @@
 #include <comunicacion.h>
 
+//Funciones de config y logger. 
+t_log *iniciar_logger(char *nombreArchivo, char *nombreProceso, bool consolaActiva, t_log_level nivelLog)
+{
+	t_log *nuevo_logger;
+	nuevo_logger = log_create(nombreArchivo, nombreProceso, consolaActiva, nivelLog);
+	if (nuevo_logger == NULL)
+	{
+		printf("El logger de %s no se creo correctamente\n", nombreProceso);
+		exit(1);
+	}
+
+	return nuevo_logger;
+}
+
+t_config *iniciar_config(char *direccion_config)
+{
+	t_config *nuevo_config = config_create(direccion_config);
+	if (nuevo_config == NULL)
+	{
+		printf("No se creo la config");
+		exit(2);
+	}
+
+	return nuevo_config;
+}
+
 //FUNCIONES SERVIDOR.
 int iniciar_servidor(char *puerto, t_log *logger)
 {
@@ -73,7 +99,7 @@ op_code recibir_operacion(int socket_cliente)
 
 void* recibir_buffer(int* size, int socket_cliente)
 {
-	void * buffer;
+	void* buffer;
 
 	recv(socket_cliente, size, sizeof(int), MSG_WAITALL);
 	buffer = malloc(*size);
@@ -148,7 +174,7 @@ int crear_conexion(char *ip, char* puerto, t_log *logger)
 	return socket_cliente;
 }
 
-//Igual que el tp0 OK.
+//serelizar paquete VIEJO
 void* serializar_paquete(t_paquete* paquete, int bytes)
 {
 	void * serializar = malloc(bytes);
@@ -209,20 +235,22 @@ t_paquete* crear_paquete(op_code codigo)
 //OK.
 void agregar_a_paquete(t_paquete* paquete, void* valor, int tamanio)
 {
-	    if (!paquete || !paquete->buffer) {
-        printf("Error: paquete o buffer NULL\n");
-        return;
-    }
+	if (!paquete) { printf("❌ paquete NULL\n"); return; }
+    if (!paquete->buffer) { printf("❌ buffer NULL\n"); return; }
+    if (!valor) { printf("❌ valor NULL\n"); return; }
 
-	paquete->buffer->stream = realloc(paquete->buffer->stream, paquete->buffer->size + tamanio + sizeof(int));
+    printf("📦 Agregando valor de %d bytes: '%s'\n", tamanio, (char*)valor);
+
+    paquete->buffer->stream = realloc(paquete->buffer->stream,
+                                      paquete->buffer->size + tamanio + sizeof(int));
     if (!paquete->buffer->stream) {
-        printf("Error: no se pudo reallocar memoria\n");
+        printf("❌ Error realloc\n");
         return;
     }
-	memcpy(paquete->buffer->stream + paquete->buffer->size, &tamanio, sizeof(int));
-	memcpy(paquete->buffer->stream + paquete->buffer->size + sizeof(int), valor, tamanio);
 
-	paquete->buffer->size += tamanio + sizeof(int);
+    memcpy(paquete->buffer->stream + paquete->buffer->size, &tamanio, sizeof(int));
+    memcpy(paquete->buffer->stream + paquete->buffer->size + sizeof(int), valor, tamanio);
+    paquete->buffer->size += tamanio + sizeof(int);
 }
 
 //OK.
@@ -243,6 +271,7 @@ void eliminar_paquete(t_paquete* paquete)
 	free(paquete->buffer);
 	free(paquete);
 }
+
 //OK.
 void liberar_conexion(int socket_cliente)
 {
@@ -256,27 +285,64 @@ void terminar_programa(int conexion, t_log *logger, t_config *config)
 	liberar_conexion(conexion);
 }
 
-t_log *iniciar_logger(char *nombreArchivo, char *nombreProceso, bool consolaActiva, t_log_level nivelLog)
-{
-	t_log *nuevo_logger;
-	nuevo_logger = log_create(nombreArchivo, nombreProceso, consolaActiva, nivelLog);
-	if (nuevo_logger == NULL)
-	{
-		printf("El logger de %s no se creo correctamente\n", nombreProceso);
-		exit(1);
-	}
+//SERIALIZACION Y DESERIALIZACION.
 
-	return nuevo_logger;
+//Aprovechamos agrear_a_paquete pero solo que ahora serializa campos específicos de una instrucción.
+void agregar_instruccion_a_paquete(t_paquete* paquete, t_instruccion* instruccion) {
+    // Serializamos cada campo de la instrucción.
+    agregar_a_paquete(paquete, instruccion->comando, strlen(instruccion->comando) + 1);
+    agregar_a_paquete(paquete, instruccion->tabla, strlen(instruccion->tabla) + 1);
+    agregar_a_paquete(paquete, &(instruccion->parametro1), sizeof(int));
+    if (instruccion->parametro2 != NULL)
+        agregar_a_paquete(paquete, instruccion->parametro2, strlen(instruccion->parametro2) + 1);
+    else {
+        // Si no hay parámetro 2, enviamos un tamaño 0
+        int cero = 0;
+        agregar_a_paquete(paquete, &cero, sizeof(int));
+    }
 }
 
-t_config *iniciar_config(char *direccion_config)
-{
-	t_config *nuevo_config = config_create(direccion_config);
-	if (nuevo_config == NULL)
-	{
-		printf("No se creo la config");
-		exit(2);
-	}
+//Esta función hace el trabajo inverso de agregar_instruccion_a_paquete(): desarma el buffer recibido y reconstruye las estructuras t_instruccion.
+t_list* recibir_instrucciones(int socket_cliente) {
+    t_list* lista = list_create();
+    int size;
+    void* buffer = recibir_buffer(&size, socket_cliente);
+    int desplazamiento = 0;
 
-	return nuevo_config;
+    while (desplazamiento < size) {
+        t_instruccion* instruccion = malloc(sizeof(t_instruccion));
+
+        // 1) comando
+        int tam;
+        memcpy(&tam, buffer + desplazamiento, sizeof(int));
+        desplazamiento += sizeof(int);
+        instruccion->comando = malloc(tam);
+        memcpy(instruccion->comando, buffer + desplazamiento, tam);
+        desplazamiento += tam;
+
+        // 2) tabla
+        memcpy(&tam, buffer + desplazamiento, sizeof(int));
+        desplazamiento += sizeof(int);
+        instruccion->tabla = malloc(tam);
+        memcpy(instruccion->tabla, buffer + desplazamiento, tam);
+        desplazamiento += tam;
+
+        // 3) parametro1
+        memcpy(&(instruccion->parametro1), buffer + desplazamiento, sizeof(int));
+        desplazamiento += sizeof(int);
+
+        // 4) parametro2
+        memcpy(&tam, buffer + desplazamiento, sizeof(int));
+        desplazamiento += sizeof(int);
+        if (tam > 0) {
+            instruccion->parametro2 = malloc(tam);
+            memcpy(instruccion->parametro2, buffer + desplazamiento, tam);
+            desplazamiento += tam;
+        } else instruccion->parametro2 = NULL;
+
+        list_add(lista, instruccion);
+    }
+
+    free(buffer);
+    return lista;
 }

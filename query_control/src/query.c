@@ -1,5 +1,4 @@
 #include <query.h>
-#include <../../utils/src/comunicacion.h>
 
 /* 
 COMANDO PARA DEBUGGEAR DEBAJO:
@@ -8,9 +7,29 @@ COMANDO PARA DEBUGGEAR DEBAJO:
 
 t_log *logger_query;
 t_config* config_query;
+t_list* leer_instrucciones_query(char* path_query) {
+	FILE* archivo = fopen(path_query, "r");
+	if (archivo == NULL) {
+		perror("Error al abrir el archivo de query");
+		return NULL;
+	}
+	t_list* instrucciones = list_create();
+	char* linea = NULL;
+	size_t len = 0;
+	while (getline(&linea, &len, archivo) != -1) {
+		// Sacar salto de línea
+		linea[strcspn(linea, "\n")] = 0;
+		if (strlen(linea) > 0)
+			list_add(instrucciones, strdup(linea));
+	}
+	free(linea);
+	fclose(archivo);
+	return instrucciones;
+}
 
 int main(int argc, char* argv[])
 {
+
 	char* archivo_config;
     char* archivo_query;
     int prioridad;
@@ -40,10 +59,6 @@ int main(int argc, char* argv[])
 	logger_query = iniciar_logger("Query.log", "QUERY-LOG", 1, LOG_LEVEL_INFO);
 	config_query = iniciar_config("archivo_config");
 
-	// Estaba antes pero nunca se usan 
-	// log_info(logger_query, "QUERY-LOG Inicializado");
-	// t_config *config=iniciar_config("cliente-query.config");
-
     char* ip_master = config_get_string_value(config_query, "IP_MASTER");
     char* puerto_master = config_get_string_value(config_query, "PUERTO_MASTER");
 	char* log_level = config_get_string_value(config_query, "LOG_LEVEL");
@@ -53,13 +68,9 @@ int main(int argc, char* argv[])
 
 	//Conectando con master
 	int conexion_master = crear_conexion(ip_master, puerto_master, logger_query);
-	if (conexion_master != -1) 
-	{
-	
+	if (conexion_master != -1) {
 	log_info(logger_query, "## Conexión al Master exitosa. IP: %s, Puerto: %s", ip_master, puerto_master);
-        
-    }else
-	{
+    }else {
 		log_error(logger_query, "No se pudo conectar al Master");
         return EXIT_FAILURE;
 	}
@@ -68,17 +79,37 @@ int main(int argc, char* argv[])
 	int tipo = 2;
     send(conexion_master, &tipo, sizeof(int), 0);
 
-	//Enviar path al query
-	send(conexion_master, archivo_query, 256, 0);
-/*
-	t_paquete* paquete = crear_paquete(MENSAJE);
-	agregar_a_paquete(paquete, archivo_query, strlen(archivo_query)+1); // incluimos \0
-	enviar_paquete(paquete, conexion_master);
-	eliminar_paquete(paquete);
-*/
+	//Enviar path al query VIEJO
+	// send(conexion_master, archivo_query, 256, 0);
+	t_list* instrucciones = leer_instrucciones_query(archivo_query);
+    if (instrucciones == NULL || list_size(instrucciones) == 0) {
+        log_error(logger_query, "No se pudieron leer instrucciones del archivo %s", archivo_query);
+        terminar_programa(conexion_master, logger_query, config_query);
+        return EXIT_FAILURE;
+    }
+
+    log_info(logger_query, "Archivo .qry leído correctamente (%d instrucciones)", list_size(instrucciones));
+
 	send(conexion_master, &prioridad, sizeof(int), 0);
+
+	// Ahora enviamos las instrucciones en un paquete QUERY_INSTRUCCIONES
+    t_paquete* paquete = crear_paquete(QUERY_INSTRUCCION);
+	if (paquete->buffer == NULL) {
+    printf("❌ ERROR: el buffer no fue creado correctamente\n");
+    exit(EXIT_FAILURE);
+	}
+	printf("✅ Buffer inicializado: size=%d, stream=%p\n", paquete->buffer->size, paquete->buffer->stream);
+	for (int i = 0; i < list_size(instrucciones); i++) {
+        char* instruccion = list_get(instrucciones, i);
+        agregar_a_paquete(paquete, instruccion, strlen(instruccion) + 1);
+    }
 	
-	log_info(logger_query, "## Solicitud de envio de Query: %s, prioridad: %d", archivo_query, prioridad);
+	enviar_paquete(paquete, conexion_master);
+    eliminar_paquete(paquete);
+	
+	log_info(logger_query, "## Solicitud de envio de Query: %s, prioridad: %d", list_size(instrucciones), prioridad);
+
+	list_destroy_and_destroy_elements(instrucciones, free);
 
 	//Loop de espera de mensaje del master
 
