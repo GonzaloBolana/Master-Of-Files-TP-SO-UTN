@@ -42,7 +42,7 @@ static int query_id_global = 0; // contador de querys
 //int next_query_id = 0; no se usa 
 pthread_mutex_t mutex_cola = PTHREAD_MUTEX_INITIALIZER;
 sem_t sem_queries_ready;
-t_list* cola_ready = NULL;
+query_t* cola_ready = NULL;
 
 int main()
 {
@@ -130,6 +130,7 @@ void worker_conexion(int cliente_fd){
 }
 
 void query_conexion(int cliente_fd){
+    //separar funciones
    // char path_query[256] = {0}; // inicialización en 0
     int prioridad;
 

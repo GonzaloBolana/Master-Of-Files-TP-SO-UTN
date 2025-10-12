@@ -14,6 +14,7 @@ ALGORITMOS:FIFO & SJF con desalojo, prioridad y aging (NO HRRN)
 #include <arpa/inet.h>
 
 
+
 typedef enum {
     READY,
     EXEC,
@@ -33,11 +34,11 @@ typedef struct {
 #define IP_WORKER "127.0.0.1"
 #define PUERTO_WORKER 9002
 
-pthread_mutex_t mutex_cola = PTHREAD_MUTEX_INITIALIZER;
+extern pthread_mutex_t mutex_cola = PTHREAD_MUTEX_INITIALIZER;
 pthread_mutex_t mutex_id = PTHREAD_MUTEX_INITIALIZER;
-sem_t sem_queries_ready;
+extern sem_t sem_queries_ready;
 
-query_t* cola_ready[100];
+extern query_t* cola_ready[100];
 int cantidad_ready = 0;
 
 bool worker_libre = true;
