@@ -1,6 +1,9 @@
 #include <../../utils/src/comunicacion.h>
 #include <pthread.h>
 #include <semaphore.h>
+#include <plani.h>
+#include <plani.c>
+
 #define MAX_WORKERS 32
 #define READY 0
 #define EXEC 1
@@ -8,7 +11,7 @@
 
 
 
-og* logger_master; //Chequear bien el tema de los extenr logger y config. Porque globalmente no me funciono con logger y config.
+t_log* logger_master; //Chequear bien el tema de los extenr logger y config. Porque globalmente no me funciono con logger y config.
 t_config* config_master;
 void worker_conexion(int cliente_fd);
 void query_conexion(int cliente_fd);
@@ -61,8 +64,8 @@ int main()
         esperar_cliente(server_master, logger_master);
     }
     //iniciar cola READY
-cola_ready=list_create();
-if(sem_init(&sem_querys_ready, 0,0) !=0){
+      cola_ready=list_create();
+if(sem_init(&sem_queries_ready, 0,0) !=0){
     log_error(logger_master, "Error inicializando semáforo del planificador");
     exit(EXIT_FAILURE);
 }
