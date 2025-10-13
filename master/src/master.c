@@ -2,12 +2,6 @@
 #include <pthread.h>
 #include <semaphore.h>
 #include <plani.h>
-#include <plani.c>
-
-#define MAX_WORKERS 32
-#define READY 0
-#define EXEC 1
-#define EXIT 2
 
 
 
@@ -17,24 +11,7 @@ void worker_conexion(int cliente_fd);
 void query_conexion(int cliente_fd);
 void* forward_worker_to_query(void* arg);
 
-typedef struct {
-    int fd;
-    int worker_id;
-    bool ocupado;
-} t_worker_entry;
-typedef struct {
-    int id;
-    char nombre[50];
-    t_list instrucciones;
-    char contenido[256];     // lo que contiene la query (ruta de archivo, etc.)
-    int socket_query_ctrl;   // socket con el cliente Query Control
-    estado_query_t estado;
-} query_t;
 
-struct forward_args {
-            int fd_worker;
-            int fd_query;
-};
 
 t_worker_entry workers[MAX_WORKERS];
 int workers_count = 0;
@@ -46,7 +23,6 @@ query_t* cola_ready = NULL;
 
 int main()
 {
-
     // inicializar tabla workers
     for (int i = 0; i < MAX_WORKERS; i++) { workers[i].fd = -1; workers[i].worker_id = -1; workers[i].ocupado = false; }
     logger_master = iniciar_logger("Master.log", "MASTER-LOG", 1, LOG_LEVEL_INFO);

@@ -4,5 +4,48 @@
 #include <commons/collections/list.h>
 #include <pthread.h>
 #include <stdbool.h>
+#include <commons/log.h>
+#include <../../utils/src/comunicacion.h>
+#include <semaphore.h>
+
+#define MAX_WORKERS 32
 
 
+
+
+typedef struct {
+    int fd;
+    int worker_id;
+    bool ocupado;
+} t_worker_entry;
+typedef enum {
+    READY,
+    EXEC,
+    EXIT
+} estado_query_t;
+
+typedef struct {
+    int id;
+    char nombre[50];
+    t_list instrucciones;
+    char contenido[256];     // lo que contiene la query (ruta de archivo, etc.)
+    int socket_query_ctrl;   // socket con el cliente Query Control
+    estado_query_t estado;
+} query_t;
+struct forward_args {
+            int fd_worker;
+            int fd_query;
+            int id_worker;
+            int id_query;
+};
+
+extern t_log* logger_master;
+extern t_worker_entry workers[MAX_WORKERS];
+extern pthread_mutex_t mutex_workers;
+
+void* planificador_fifo(void* _);
+void inicializar_plani();
+void agregar_a_ready(query_t* q);
+void hilo_planificador();
+
+#endif
