@@ -43,6 +43,21 @@ extern t_log* logger_master;
 extern t_worker_entry workers[MAX_WORKERS];
 extern pthread_mutex_t mutex_workers;
 
+extern pthread_mutex_t mutex_cola;
+
+pthread_mutex_t mutex_id = PTHREAD_MUTEX_INITIALIZER;
+
+extern sem_t sem_queries_ready;
+
+extern sem_t sem_queries_ready;
+
+extern query_t* cola_ready[100];
+int cantidad_ready = 0;
+
+bool worker_libre = true;
+int next_query_id = 0;
+
+
 void* planificador_fifo(void* _);
 void inicializar_plani();
 void agregar_a_ready(query_t* q);

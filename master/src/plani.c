@@ -18,27 +18,19 @@ ALGORITMOS:FIFO & SJF con desalojo, prioridad y aging (NO HRRN)
 #define IP_WORKER "127.0.0.1"
 #define PUERTO_WORKER 9002
 
-extern pthread_mutex_t mutex_cola;
 
-
-static query_t* cola_ready;
-int cantidad_ready = 0;
-
-bool worker_libre = true;
-int next_query_id = 0;
-
-
+/*
 void inicializar_plani(){
-     cola_ready= list_create();
-     pthread_mutex_init(&mutex_cola, NULL);
+    cola_ready = list_create();
+    pthread_mutex_init(&mutex_cola, NULL);
     log_info(logger_master, "Plani inicializado");
 
 }
+    */
 
 void agregar_a_ready(query_t* q) {
     pthread_mutex_lock(&mutex_cola);
-    //cola_ready[cantidad_ready++] = q;
-    list_add(cola_ready, q);
+    cola_ready[cantidad_ready++] = q;
     pthread_mutex_unlock(&mutex_cola);
     sem_post(&sem_queries_ready);
 }
@@ -64,7 +56,7 @@ int asignar_id() {
     return id;
 }
 
-/*//Comunicación con Worker
+//Comunicación con Worker
 
 int conectar_con_worker() {
     int socket_worker;
@@ -88,8 +80,8 @@ int conectar_con_worker() {
 
     return socket_worker;
 }
-*/
-/*
+
+
 void enviar_query_a_worker(query_t* q) {
     int socket_worker = conectar_con_worker();
     if (socket_worker == -1) return;
@@ -113,7 +105,7 @@ void enviar_query_a_worker(query_t* q) {
 
     close(socket_worker);
 }
-*/
+
 //FIFO
 
 void* planificador_fifo(void* _) {
