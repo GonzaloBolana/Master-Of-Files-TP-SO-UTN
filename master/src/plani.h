@@ -11,8 +11,6 @@
 #define MAX_WORKERS 32
 
 
-
-
 typedef struct {
     int fd;
     int worker_id;
@@ -27,11 +25,12 @@ typedef enum {
 typedef struct {
     int id;
     char nombre[50];
-    t_list instrucciones;
+    t_list* instrucciones;
     char contenido[256];     // lo que contiene la query (ruta de archivo, etc.)
     int socket_query_ctrl;   // socket con el cliente Query Control
     estado_query_t estado;
 } query_t;
+
 struct forward_args {
             int fd_worker;
             int fd_query;
@@ -41,23 +40,23 @@ struct forward_args {
 
 extern t_log* logger_master;
 extern t_worker_entry workers[MAX_WORKERS];
+
 extern pthread_mutex_t mutex_workers;
 
 extern pthread_mutex_t mutex_cola;
 
-pthread_mutex_t mutex_id = PTHREAD_MUTEX_INITIALIZER;
-
 extern sem_t sem_queries_ready;
 
 extern sem_t sem_queries_ready;
 
-extern query_t* cola_ready[100];
-int cantidad_ready = 0;
+extern t_list* cola_ready;
 
-bool worker_libre = true;
-int next_query_id = 0;
+//int cantidad_ready = 0; No lo necesitamos t_list de comunicacion gestiona el tamaño dinamicamente.
+ 
+extern bool worker_libre;
+extern int next_query_id;
 
-
+void* forward_worker_to_query(void* arg); 
 void* planificador_fifo(void* _);
 void inicializar_plani();
 void agregar_a_ready(query_t* q);
