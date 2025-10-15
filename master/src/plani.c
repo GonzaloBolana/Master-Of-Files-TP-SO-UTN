@@ -27,7 +27,7 @@ void inicializar_plani(){
     log_info(logger_master, "Plani inicializado");
 
 }
-    */
+*/
 
 void agregar_a_ready(query_t* q) {
     pthread_mutex_lock(&mutex_cola);
@@ -150,6 +150,7 @@ void* planificador_fifo(void* _) {
         sem_wait(&sem_queries_ready);
 
         // Intenta obtener la próxima Query (FIFO)
+        //q es una query
         query_t* q = obtener_siguiente_ready();
 
         if (q != NULL) {

@@ -4,7 +4,6 @@
 #include <plani.h>
 
 
-
 t_log* logger_master; //Chequear bien el tema de los extenr logger y config. Porque globalmente no me funciono con logger y config.
 t_config* config_master;
 void worker_conexion(int cliente_fd);

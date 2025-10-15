@@ -10,12 +10,12 @@
 
 #define MAX_WORKERS 32
 
-
 typedef struct {
     int fd;
     int worker_id;
     bool ocupado;
 } t_worker_entry;
+
 typedef enum {
     READY,
     EXEC,
