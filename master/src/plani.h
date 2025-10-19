@@ -28,14 +28,15 @@ typedef struct {
     t_list* instrucciones;
     char contenido[256];     // lo que contiene la query (ruta de archivo, etc.)
     int socket_query_ctrl;   // socket con el cliente Query Control
+    short prioridad;
     estado_query_t estado;
 } query_t;
 
 struct forward_args {
-            int fd_worker;
-            int fd_query;
-            int id_worker;
-            int id_query;
+    int fd_worker;
+    int fd_query;
+    int id_worker;
+    int id_query;
 };
 
 extern t_log* logger_master;
@@ -47,7 +48,7 @@ extern pthread_mutex_t mutex_cola;
 
 extern sem_t sem_queries_ready;
 
-extern sem_t sem_queries_ready;
+extern sem_t sem_workers_libres;
 
 extern t_list* cola_ready;
 

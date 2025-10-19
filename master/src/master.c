@@ -22,6 +22,7 @@ static int query_id_global = 0; // contador de querys
 //int next_query_id = 0; no se usa 
 pthread_mutex_t mutex_cola = PTHREAD_MUTEX_INITIALIZER;
 sem_t sem_queries_ready;
+sem_t sem_workers_libres;
 t_list* cola_ready; // En plani.h esta definida como extern query_t* cola_ready[100], esta repitiendo variable
 
 int main()
@@ -40,12 +41,16 @@ int main()
     if(server_master != -1)
     {
         log_info(logger_master,"Esperando a que se conecten clientes...");
-        esperar_cliente(server_master, logger_master);
+        //esperar_cliente(server_master, logger_master);
     }
     //iniciar cola READY
       cola_ready=list_create();
 if(sem_init(&sem_queries_ready, 0,0) !=0){
     log_error(logger_master, "Error inicializando semáforo del planificador");
+    exit(EXIT_FAILURE);
+}
+if(sem_init(&sem_workers_libres, 0, 0) != 0) { 
+    log_error(logger_master, "Error inicializando semáforo de workers");
     exit(EXIT_FAILURE);
 }
 pthread_t hilo_plani;
@@ -105,6 +110,7 @@ void worker_conexion(int cliente_fd){
         workers[pos].ocupado = false;
         workers_count++;
         log_info(logger_master, "## Se conecta el Worker %d - Cantidad total de Workers: %d", worker_id, workers_count);
+        sem_post(&sem_workers_libres);
     }
 }
 
@@ -121,14 +127,6 @@ void query_conexion(int cliente_fd){
         return;
     }
 
-/*
-    // Recibir el paquete con path
-    t_list* lista = recibir_paquete(cliente_fd);
-    char* path_query = list_get(lista, 0); // primer elemento de la lista
-
-    // Recibir prioridad normalmente
-    recv(cliente_fd, &prioridad, sizeof(int), MSG_WAITALL);
-*/
     op_code codigo = recibir_operacion(cliente_fd);
     if (codigo != QUERY_INSTRUCCION) {
         log_error(logger_master, "Se esperaba un paquete de instrucciones de Query, pero se recibió el código: %d", codigo);
@@ -150,6 +148,29 @@ void query_conexion(int cliente_fd){
     "## Se conectó un Query Control para ejecutar la Query %d con prioridad %d - Id asignado: %d.",
     list_size(instrucciones), prioridad, query_id);
 
+
+    query_t* nueva_query = malloc(sizeof(query_t));
+    if (nueva_query == NULL) {
+        log_error(logger_master, "Error al alocar memoria para nueva query. Query %d descartada.", query_id);
+        list_destroy_and_destroy_elements(instrucciones, free);
+        close(cliente_fd);
+        return;
+    }
+
+    nueva_query->id = query_id;
+    nueva_query->socket_query_ctrl = cliente_fd; 
+    nueva_query->instrucciones = instrucciones; // El puntero a la lista ahora pertenece a la struct
+    nueva_query->prioridad = prioridad;       // No te olvides de guardar la prioridad
+    nueva_query->estado = READY;
+
+    // Encola la query y avisa al planificador
+    // (Asumo que tu función agregar_a_ready() hace el lock y el sem_post)
+    agregar_a_ready(nueva_query); 
+
+    log_info(logger_master, "Query %d encolada en READY.", query_id);
+
+
+/*
     int idx_worker = -1;
     for (int i = 0; i < MAX_WORKERS; i++) {
         if (workers[i].fd != -1 && workers[i].ocupado == false) {idx_worker = i; break;}
@@ -199,6 +220,7 @@ void query_conexion(int cliente_fd){
         pthread_create(&thread, NULL, (void*)forward_worker_to_query, args);
         pthread_detach(thread);
     }
+    */
 }
 
 void* forward_worker_to_query(void* arg) {
@@ -223,6 +245,8 @@ void* forward_worker_to_query(void* arg) {
             // close(workers[i].fd); 
             // workers[i].fd = -1;
             log_info(logger_master, "Worker %d liberado.", worker_id);
+
+            sem_post(&sem_workers_libres);
             break;
         }
     }

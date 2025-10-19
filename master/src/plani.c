@@ -105,6 +105,7 @@ void despachar_query_a_worker(query_t* q) {
         // Si no hay workers, la query debe esperar. Para este modelo, hacemos un warning:
         log_warning(logger_master, "[PLANIFICADOR] No se encontró Worker libre. Devolviendo Query %d a READY.", q->id);
         agregar_a_ready(q); // Lo regresamos a la cola (Esto es una solución simple, no SJF)
+        sem_post(&sem_workers_libres);
         return;
     }
 
@@ -126,6 +127,8 @@ void despachar_query_a_worker(query_t* q) {
     enviar_paquete(paquete_para_worker, worker_fd);
     eliminar_paquete(paquete_para_worker);
 
+    send(worker_fd, &(q->prioridad), sizeof(int), 0);
+    send(worker_fd, &(q->id), sizeof(int), 0);
     // 3. Crear hilo para esperar la finalización de la Query (Esto libera al planificador)
     struct forward_args* args = malloc(sizeof(struct forward_args));
     args->fd_worker = worker_fd;
@@ -146,21 +149,22 @@ void despachar_query_a_worker(query_t* q) {
 
 void* planificador_fifo(void* _) {
     while (1) {
-        // Espera a que haya QUERIES en la cola READY
+        // Espera a que haya QUERIES en la cola READY y un worker libre
         sem_wait(&sem_queries_ready);
 
-        // Intenta obtener la próxima Query (FIFO)
-        //q es una query
+        sem_wait(&sem_workers_libres);
+
         query_t* q = obtener_siguiente_ready();
 
-        if (q != NULL) {
-            // Despacha la Query al primer Worker libre que encuentre.
-            // La función se encarga de buscar, marcar el worker, y crear el hilo de forwarding.
-            despachar_query_a_worker(q);
+        if (q == NULL) {
+            // Error de lógica, pero por si acaso...
+            log_warning(logger_master, "[PLANIFICADOR] Se despertó por query, pero la cola está vacía.");
+            // Devolvemos el "ticket" del worker que no usamos
+            sem_post(&sem_workers_libres); 
+            continue;
         }
-        
-        // No necesita 'sleep(1)' ni la variable 'worker_libre'
-        // El semáforo gestiona la espera de nuevas queries.
+        // 3. Despacha la Query (ahora SÍ encontrará un worker)
+        despachar_query_a_worker(q);
     }
     return NULL;
 }

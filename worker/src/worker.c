@@ -59,14 +59,15 @@ int main(int argc, char* argv[])
      send(fd_master, &id_worker, sizeof(int),0);
     log_info(logger_worker,"ID enviado, esperando confirmación");
 
-    while(1)
-    {
+    while(1) {
     // 1. Espera a que el Master envíe un paquete    
     op_code codigo = recibir_operacion(fd_master);
-    if (codigo != QUERY_INSTRUCCION) {
-        log_error(logger_worker, "Se esperaba un paquete de instrucciones, se recibió el código: %d", codigo);
-        continue; // Espera al siguiente mensaje válido
-    
+
+        if (codigo != QUERY_INSTRUCCION) {
+            log_error(logger_worker, "Se esperaba un paquete de instrucciones, se recibió el código: %d", codigo);
+            continue; // Espera al siguiente mensaje válido
+        }
+
     //Recibe paquetes en orden correcto
     t_list* instrucciones = recibir_paquete(fd_master);
     int prioridad, query_id;
@@ -81,8 +82,12 @@ int main(int argc, char* argv[])
 
     // 4. Libera la memoria para la siguiente query
     list_destroy_and_destroy_elements(instrucciones, free);
+
     }
-    }
+    terminar_programa(fd_master, logger_worker, config_worker);
+
+    return 0;
+}
 
     //Aca el master le deberia enviar la info del query
     /*
@@ -105,11 +110,6 @@ int main(int argc, char* argv[])
 
     free(path_query);
 */
-    terminar_programa(fd_master, logger_worker, config_worker);
-
-    return 0;
-
-}
 
 void ejecutar_instrucciones(t_list* instrucciones, int socket_master, int query_id)
 {

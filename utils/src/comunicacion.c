@@ -110,6 +110,20 @@ void* recibir_buffer(int* size, int socket_cliente)
 
 char* recibir_mensaje(int socket_cliente, t_log *logger)
 {
+
+	// 1. Lee el código de operación primero
+    op_code cod_op;
+    if (recv(socket_cliente, &cod_op, sizeof(op_code), MSG_WAITALL) <= 0) {
+        log_error(logger, "Error al recibir op_code en recibir_mensaje. Desconectado.");
+        return NULL;
+    }
+
+    // 2. Verifica que sea un MENSAJE
+    if (cod_op != MENSAJE) {
+        log_warning(logger, "Se esperaba un MENSAJE (op_code %d) pero se recibió %d.", MENSAJE, cod_op);
+        return NULL; // Devuelve NULL si no es un mensaje
+    }
+
 	int size;
 	// La función recibir_buffer no está definida en el código que me pasaste,
 	// pero asumo que existe y funciona así.

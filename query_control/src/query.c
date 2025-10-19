@@ -34,7 +34,7 @@ int main(int argc, char* argv[])
     char* archivo_query;
     int prioridad;
 
-    // Si no se pasan argumentos → modo debug
+    // Si no se pasan argumentos → modo debug 
     if (argc < 4) {
         printf("⚙️  Modo debug activado (sin argumentos)\n");
         archivo_config = "./src/archivo_config";
