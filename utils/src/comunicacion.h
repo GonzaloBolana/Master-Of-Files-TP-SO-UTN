@@ -60,6 +60,12 @@ typedef enum { //FIFO y Prioridades con Aging.
 	FIFO, PCA
 } t_algoritmoPlanificacion;
 
+typedef struct {
+    int fd;
+    int id;
+    int size;
+} t_args_worker;
+
 //Buffer (Empaqueta)
 typedef struct
 {

@@ -1,4 +1,5 @@
 #include <../../utils/src/comunicacion.h>
+#include <pthread.h>
 
 #define BLOCK_SIZE 128 
 #define MAX_CLIENTES 10
@@ -6,11 +7,11 @@
 t_log *logger_storage;
 t_config* config_storage;
 
-void atender_worker(int socket_worker, int id_worker, int block_size);
+
+void atender_worker(void* argumentos);
 
 int main(int argc, char* argv[]) 
 {
-    //saludar("storage")
 
     logger_storage = iniciar_logger("Storage.log", "STORAGE-LOG Inicializado", 1, LOG_LEVEL_INFO);
     config_storage = iniciar_config("storage.config");
@@ -33,34 +34,49 @@ int main(int argc, char* argv[])
         int cliente_fd = esperar_cliente(server_fd, logger_storage);
         if (cliente_fd == -1) {
             log_error(logger_storage, "Error al aceptar conexión de Worker.");
-            //
         }
         
         log_info(logger_storage, "Worker %d conectado.", id_worker);
-
     
         send(cliente_fd, &block_size, sizeof(int), 0);
         log_info(logger_storage, "Tamaño de bloque enviado: %d", block_size);
 
-        atender_worker(cliente_fd, id_worker, block_size);
+        t_args_worker* args = malloc(sizeof(t_args_worker));
+            args->fd = cliente_fd;
+            args->id = id_worker;
+            args->size = block_size;
+        
+        // 2. Creamos un hilo para atender al worker
+        pthread_t hilo_worker;
+        if (pthread_create(&hilo_worker, NULL, (void*)atender_worker, (void*)args) != 0) {
+            log_error(logger_storage, "Error al crear hilo para Worker %d", id_worker);
+            free(args);
+            close(cliente_fd);
+        } else {
+            pthread_detach(hilo_worker); // El hilo se libera solo al terminar
+            id_worker++; // Incrementamos el ID para el próximo worker
+        }
 
-    //cerramos todo
-    close(cliente_fd); //nota interna: siempre se cierra primero el cliente y despues el servidor, pa evitar problemas
-    log_info(logger_storage, "## Worker %d desconectado.", id_worker);
-    id_worker++;
     }
     close(server_fd);
     log_destroy(logger_storage);
     return 0;
 }
 
-void atender_worker(int socket_worker, int id_worker, int block_size)
+void atender_worker(void* argumentos)
 {
-    while (1) {
-        char* recibido = recibir_mensaje(socket_worker, logger_storage);
+    t_args_worker* args = (t_args_worker*)argumentos;
+    int socket_worker = args->fd;
+    int id_worker = args->id;
+    int block_size = args->size;
+    free(args); // Liberamos la memoria de los argumentos
 
+
+    while (1) {
+
+        char* recibido = recibir_mensaje(socket_worker, logger_storage);
+        
         if (recibido == NULL) {
-            log_info(logger_storage, "## Worker %d desconectado.", id_worker);
             break;
         }
         if (strncmp(recibido, "READ", 4) == 0) {
@@ -84,4 +100,6 @@ void atender_worker(int socket_worker, int id_worker, int block_size)
 
         free(recibido);
     }
+    log_info(logger_storage, "## Worker %d desconectado.", id_worker);
+    close(socket_worker);
 }
