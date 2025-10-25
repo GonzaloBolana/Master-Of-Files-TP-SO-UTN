@@ -102,4 +102,69 @@ void atender_worker(void* argumentos)
     }
     log_info(logger_storage, "## Worker %d desconectado.", id_worker);
     close(socket_worker);
+extern char* punto_montaje;
+
+void mkdir_recursive(const char *path) {
+    char tmp[PATH_MAX];
+    char *p = NULL;
+    size_t len;
+
+    snprintf(tmp, sizeof(tmp), "%s", path);
+    len = strlen(tmp);
+    if (tmp[len - 1] == '/')
+        tmp[len - 1] = 0;
+
+    for (p = tmp + 1; *p; p++) {
+        if (*p == '/') {
+            *p = 0;
+            mkdir(tmp, 0777);
+            *p = '/';
+        }
+    }
+    mkdir(tmp, 0777);
+}
+
+void crear_file_tag(char* nombre_file, char* tag) {
+    char path_file[PATH_MAX];
+    char path_tag[PATH_MAX];
+    char path_metadata[PATH_MAX];
+    char path_logical[PATH_MAX];
+
+    sprintf(path_file, "%s/files/%s", punto_montaje, nombre_file);
+    sprintf(path_tag, "%s/%s", path_file, tag);
+    sprintf(path_metadata, "%s/metadata.config", path_tag);
+    sprintf(path_logical, "%s/logical_blocks", path_tag);
+
+  mkdir_recursive(punto_montaje);
+mkdir_recursive(path_file);
+mkdir_recursive(path_tag);
+mkdir_recursive(path_logical);
+
+    printf("Intentando crear: %s\n", path_metadata);
+
+    FILE* f = fopen(path_metadata, "w");
+    if (f == NULL) {
+        perror("Error al crear metadata.config");
+        return;
+    }
+
+    fprintf(f, "TAMAÑO=0\nESTADO=WORK_IN_PROGRESS\nBLOCKS=[]\n");
+    fclose(f);
+
+    printf("File %s:%s creado correctamente en %s\n", nombre_file, tag, path_tag);
+}
+//Consigna: Esta operación creará un nuevo File dentro del FS.
+//Para ello recibirá el nombre del File y un Tag inicial para crearlo.
+//Deberá crear el archivo de metadata en estado WORK_IN_PROGRESS y no asignarle ningún bloque.
+
+//TO DO
+
+void crear_tag(char* file_origen, char* tag_origen, char* tag_dest);
+
+void eliminar_tag(char* nombre_file, char* tag);
+
+void truncar_file_tag(char* nombre_file, char* tag, int nuevo_tam);
+
+//los que faltan
+
 }
