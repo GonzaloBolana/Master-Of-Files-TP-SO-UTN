@@ -19,11 +19,13 @@ int next_query_id = 0;
 t_worker_entry workers[MAX_WORKERS];
 int workers_count = 0;
 static int query_id_global = 0; // contador de querys
-//int next_query_id = 0; no se usa 
 pthread_mutex_t mutex_cola = PTHREAD_MUTEX_INITIALIZER;
 sem_t sem_queries_ready;
 sem_t sem_workers_libres;
 t_list* cola_ready; // En plani.h esta definida como extern query_t* cola_ready[100], esta repitiendo variable
+
+#include <time.h>
+#define WORKER_BLOCK_TIME 5 // segundos
 
 int main()
 {
@@ -108,6 +110,7 @@ void worker_conexion(int cliente_fd){
         workers[pos].fd = cliente_fd;
         workers[pos].worker_id = worker_id;
         workers[pos].ocupado = false;
+        workers[pos].last_query_end_time = 0;
         workers_count++;
         log_info(logger_master, "## Se conecta el Worker %d - Cantidad total de Workers: %d", worker_id, workers_count);
         sem_post(&sem_workers_libres);
@@ -228,33 +231,32 @@ void* forward_worker_to_query(void* arg) {
     struct forward_args* args = (struct forward_args*)arg;
     int worker_fd = args->fd_worker;
     int worker_id = args->id_worker;
+    int query_id = args->id_query;
+    int query_fd = args->fd_query;
+    int idx_worker = args->idx_worker;
 
     while (1) {
         char* msg = recibir_mensaje(worker_fd, logger_master);
         if (!msg) break; // worker desconectado
-        enviar_mensaje(msg, args->fd_query);
+
+        if (strncmp(msg, "FINALIZADA:", 11) == 0) {
+            enviar_mensaje(msg, query_fd);
+            free(msg);
+            break;
+        }
+        enviar_mensaje(msg, query_fd);
         free(msg);
     }
 
-//Esto es para liberar el worker
-    pthread_mutex_lock(&mutex_workers); 
-    for (int i = 0; i < MAX_WORKERS; i++) {
-        if (workers[i].worker_id == worker_id) { // Busca por ID
-            workers[i].ocupado = false;
-            // Opcional: Cerrar el socket si el Worker cerró la conexión
-            // close(workers[i].fd); 
-            // workers[i].fd = -1;
-            log_info(logger_master, "Worker %d liberado.", worker_id);
-
-            sem_post(&sem_workers_libres);
-            break;
-        }
-    }
+    // Liberar el worker y setear el tiempo de bloqueo
+    pthread_mutex_lock(&mutex_workers);
+    workers[idx_worker].ocupado = false;
+    workers[idx_worker].last_query_end_time = time(NULL);
+    log_info(logger_master, "Worker %d liberado y bloqueado por %d segundos.", worker_id, WORKER_BLOCK_TIME);
+    sem_post(&sem_workers_libres);
     pthread_mutex_unlock(&mutex_workers);
-    
-    // Nota: Es mejor cerrar el socket aca si es un hilo dedicado a un worker/query
-    close(args->fd_query); 
 
+    close(query_fd);
     free(args);
     return NULL;
 }

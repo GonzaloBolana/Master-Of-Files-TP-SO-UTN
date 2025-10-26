@@ -14,7 +14,16 @@ typedef struct {
     int fd;
     int worker_id;
     bool ocupado;
+    time_t last_query_end_time; // timestamp de fin de última query
 } t_worker_entry;
+
+typedef struct forward_args {
+    int fd_worker;
+    int fd_query;
+    int id_worker;
+    int id_query;
+    int idx_worker; // para acceder rápido al worker
+} forward_args;
 
 typedef enum {
     READY,
@@ -32,12 +41,7 @@ typedef struct {
     estado_query_t estado;
 } query_t;
 
-struct forward_args {
-    int fd_worker;
-    int fd_query;
-    int id_worker;
-    int id_query;
-};
+
 
 extern t_log* logger_master;
 extern t_worker_entry workers[MAX_WORKERS];
