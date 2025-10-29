@@ -60,32 +60,28 @@ int main(int argc, char* argv[])
     log_info(logger_worker,"ID enviado, esperando confirmación");
 
     while(1) {
-    // 1. Espera a que el Master envíe un paquete    
-    op_code codigo = recibir_operacion(fd_master);
-
+        op_code codigo = recibir_operacion(fd_master);
+        if (codigo == -1) {
+            log_error(logger_worker, "Se perdió la conexión con el Master. Terminando Worker.");
+            break;
+        }
         if (codigo != QUERY_INSTRUCCION) {
             log_error(logger_worker, "Se esperaba un paquete de instrucciones, se recibió el código: %d", codigo);
             continue; // Espera al siguiente mensaje válido
         }
 
-    //Recibe paquetes en orden correcto
-    t_list* instrucciones = recibir_paquete(fd_master);
-    int prioridad, query_id;
-    recv(fd_master, &prioridad, sizeof(int), MSG_WAITALL);
-    recv(fd_master, &query_id, sizeof(int), MSG_WAITALL);
+        t_list* instrucciones = recibir_paquete(fd_master);
+        int prioridad, query_id;
+        recv(fd_master, &prioridad, sizeof(int), MSG_WAITALL);
+        recv(fd_master, &query_id, sizeof(int), MSG_WAITALL);
 
-    log_info(logger_worker, "## Query %d: Recibidas %d instrucciones con prioridad %d.",
-             query_id, list_size(instrucciones), prioridad);
+        log_info(logger_worker, "## Query %d: Recibidas %d instrucciones con prioridad %d.",
+                 query_id, list_size(instrucciones), prioridad);
 
-    // 3. Ejecuta las instrucciones desde la lista, no desde un archivo
-    ejecutar_instrucciones(instrucciones, fd_master, query_id);
-
-    // 4. Libera la memoria para la siguiente query
-    list_destroy_and_destroy_elements(instrucciones, free);
-
+        ejecutar_instrucciones(instrucciones, fd_master, query_id);
+        list_destroy_and_destroy_elements(instrucciones, free);
     }
     terminar_programa(fd_master, logger_worker, config_worker);
-
     return 0;
 }
 

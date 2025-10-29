@@ -17,6 +17,7 @@ ALGORITMOS:FIFO & SJF con desalojo, prioridad y aging (NO HRRN)
 
 #define IP_WORKER "127.0.0.1"
 #define PUERTO_WORKER 9002
+#define WORKER_BLOCK_TIME 5
 pthread_mutex_t mutex_id = PTHREAD_MUTEX_INITIALIZER;
 
 
@@ -87,26 +88,55 @@ int conectar_con_worker() {
 void despachar_query_a_worker(query_t* q) {
     int idx_worker = -1;
     int worker_fd = -1;
+    time_t now = time(NULL);
+    int min_wait = WORKER_BLOCK_TIME; // tiempo mínimo a esperar si todos están bloqueados
+    bool found = false;
 
-    // 1. Encontrar un Worker libre (protegido por mutex_workers que asumo existe)
-    pthread_mutex_lock(&mutex_workers); 
+    pthread_mutex_lock(&mutex_workers);
     for (int i = 0; i < MAX_WORKERS; i++) {
         if (workers[i].fd != -1 && workers[i].ocupado == false) {
+            // Chequear si el worker está bloqueado por tiempo
+            if (workers[i].last_query_end_time != 0) {
+                int wait = WORKER_BLOCK_TIME - (now - workers[i].last_query_end_time);
+                if (wait > 0) {
+                    if (wait < min_wait) min_wait = wait;
+                    continue; // Saltar este worker, sigue bloqueado
+                }
+            }
             idx_worker = i;
             worker_fd = workers[i].fd;
-            workers[i].ocupado = true; // MARCAR COMO OCUPADO
+            workers[i].ocupado = true;
+            found = true;
             break;
         }
     }
     pthread_mutex_unlock(&mutex_workers);
 
-    if (idx_worker == -1) {
-        // Esto NO debería pasar aquí si la lógica de worker_libre estuviera bien.
-        // Si no hay workers, la query debe esperar. Para este modelo, hacemos un warning:
-        log_warning(logger_master, "[PLANIFICADOR] No se encontró Worker libre. Devolviendo Query %d a READY.", q->id);
-        agregar_a_ready(q); // Lo regresamos a la cola (Esto es una solución simple, no SJF)
-        sem_post(&sem_workers_libres);
-        return;
+    while (!found) {
+        // No hay worker disponible (todos ocupados o bloqueados)
+        log_warning(logger_master, "[PLANIFICADOR] No se encontró Worker libre/desbloqueado. Esperando %d segundos para Query %d...", min_wait, q->id);
+        sleep(min_wait);
+        // Recalcular disponibilidad
+        now = time(NULL);
+        min_wait = WORKER_BLOCK_TIME;
+        pthread_mutex_lock(&mutex_workers);
+        for (int i = 0; i < MAX_WORKERS; i++) {
+            if (workers[i].fd != -1 && workers[i].ocupado == false) {
+                if (workers[i].last_query_end_time != 0) {
+                    int wait = WORKER_BLOCK_TIME - (now - workers[i].last_query_end_time);
+                    if (wait > 0) {
+                        if (wait < min_wait) min_wait = wait;
+                        continue;
+                    }
+                }
+                idx_worker = i;
+                worker_fd = workers[i].fd;
+                workers[i].ocupado = true;
+                found = true;
+                break;
+            }
+        }
+        pthread_mutex_unlock(&mutex_workers);
     }
 
     // 2. Despachar la Query (usa la comunicación existente)
@@ -135,6 +165,7 @@ void despachar_query_a_worker(query_t* q) {
     args->fd_query = q->socket_query_ctrl; // socket del cliente original
     args->id_worker = workers[idx_worker].worker_id;
     args->id_query = q->id;
+        args->idx_worker = idx_worker; // Add idx_worker to args
 
     pthread_t thread;
     // La función 'forward_worker_to_query' debe encargarse de MARCAR el worker como LIBRE al terminar.
