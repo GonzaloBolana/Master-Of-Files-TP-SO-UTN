@@ -1,3 +1,6 @@
+#include <../../utils/src/comunicacion.h>
+#include <commons/config.h>
+extern t_config* config_master;
 /*
 ESTADOS:READY->EXE->EXIT/TERMINADO
 ALGORITMOS:FIFO & SJF con desalojo, prioridad y aging (NO HRRN)
@@ -30,10 +33,10 @@ void inicializar_plani(){
 }
 */
 
+
 void agregar_a_ready(query_t* q) {
     pthread_mutex_lock(&mutex_cola);
-    list_add(cola_ready,q);
-    //cola_ready[cantidad_ready++] = q;
+    list_add(cola_ready, q);
     pthread_mutex_unlock(&mutex_cola);
     sem_post(&sem_queries_ready);
 }
@@ -85,117 +88,117 @@ int conectar_con_worker() {
 }
 
 
-void despachar_query_a_worker(query_t* q) {
+
+// Busca un worker libre y despacha la query. Devuelve true si pudo despachar, false si no hay workers libres.
+bool despachar_query_a_worker(query_t* q) {
     int idx_worker = -1;
     int worker_fd = -1;
-    time_t now = time(NULL);
-    int min_wait = WORKER_BLOCK_TIME; // tiempo mínimo a esperar si todos están bloqueados
-    bool found = false;
-
     pthread_mutex_lock(&mutex_workers);
     for (int i = 0; i < MAX_WORKERS; i++) {
-        if (workers[i].fd != -1 && workers[i].ocupado == false) {
-            // Chequear si el worker está bloqueado por tiempo
-            if (workers[i].last_query_end_time != 0) {
-                int wait = WORKER_BLOCK_TIME - (now - workers[i].last_query_end_time);
-                if (wait > 0) {
-                    if (wait < min_wait) min_wait = wait;
-                    continue; // Saltar este worker, sigue bloqueado
-                }
-            }
+        if (workers[i].fd != -1 && !workers[i].ocupado) {
             idx_worker = i;
             worker_fd = workers[i].fd;
             workers[i].ocupado = true;
-            found = true;
             break;
         }
     }
     pthread_mutex_unlock(&mutex_workers);
+    if (idx_worker == -1) return false;
 
-    while (!found) {
-        // No hay worker disponible (todos ocupados o bloqueados)
-        log_warning(logger_master, "[PLANIFICADOR] No se encontró Worker libre/desbloqueado. Esperando %d segundos para Query %d...", min_wait, q->id);
-        sleep(min_wait);
-        // Recalcular disponibilidad
-        now = time(NULL);
-        min_wait = WORKER_BLOCK_TIME;
-        pthread_mutex_lock(&mutex_workers);
-        for (int i = 0; i < MAX_WORKERS; i++) {
-            if (workers[i].fd != -1 && workers[i].ocupado == false) {
-                if (workers[i].last_query_end_time != 0) {
-                    int wait = WORKER_BLOCK_TIME - (now - workers[i].last_query_end_time);
-                    if (wait > 0) {
-                        if (wait < min_wait) min_wait = wait;
-                        continue;
-                    }
-                }
-                idx_worker = i;
-                worker_fd = workers[i].fd;
-                workers[i].ocupado = true;
-                found = true;
-                break;
-            }
-        }
-        pthread_mutex_unlock(&mutex_workers);
-    }
-
-    // 2. Despachar la Query (usa la comunicación existente)
-    log_info(logger_master, "[PLANIFICADOR] Despachando Query %d a Worker %d (FD: %d)", 
-             q->id, workers[idx_worker].worker_id, worker_fd);
-    
-    // Aquí deberías enviar las instrucciones reales, no solo id y contenido simulado
-    // Por simplicidad, adaptamos la función que tenías:
-
-    // Crear y enviar paquete de instrucciones (adaptado de tu master.c):
+    log_info(logger_master, "[PLANIFICADOR] Despachando Query %d a Worker %d (FD: %d)", q->id, workers[idx_worker].worker_id, worker_fd);
     t_paquete* paquete_para_worker = crear_paquete(QUERY_INSTRUCCION);
-    // Necesitas enviar los strings de las instrucciones de q->instrucciones
-    // Como q->instrucciones es un t_list, el loop debe ser:
     for (int i = 0; i < list_size(q->instrucciones); i++) {
         char* instruccion = list_get(q->instrucciones, i);
         agregar_a_paquete(paquete_para_worker, instruccion, strlen(instruccion) + 1);
     }
     enviar_paquete(paquete_para_worker, worker_fd);
     eliminar_paquete(paquete_para_worker);
-
     send(worker_fd, &(q->prioridad), sizeof(int), 0);
     send(worker_fd, &(q->id), sizeof(int), 0);
-    // 3. Crear hilo para esperar la finalización de la Query (Esto libera al planificador)
     struct forward_args* args = malloc(sizeof(struct forward_args));
     args->fd_worker = worker_fd;
-    args->fd_query = q->socket_query_ctrl; // socket del cliente original
+    args->fd_query = q->socket_query_ctrl;
     args->id_worker = workers[idx_worker].worker_id;
     args->id_query = q->id;
-        args->idx_worker = idx_worker; // Add idx_worker to args
-
+    args->idx_worker = idx_worker;
     pthread_t thread;
-    // La función 'forward_worker_to_query' debe encargarse de MARCAR el worker como LIBRE al terminar.
     pthread_create(&thread, NULL, forward_worker_to_query, args);
     pthread_detach(thread);
-    
-    // 4. Marcar la Query como EXEC
-    q->estado = EXEC; 
+    q->estado = EXEC;
+    return true;
 }
 
 //FIFO
 
+
 void* planificador_fifo(void* _) {
     while (1) {
-        // Espera a que haya QUERIES en la cola READY y un worker libre
         sem_wait(&sem_queries_ready);
-
-        sem_wait(&sem_workers_libres);
-
         query_t* q = obtener_siguiente_ready();
-
-        if (q == NULL) {
-            // Error de lógica, pero por si acaso...
-            log_warning(logger_master, "[PLANIFICADOR] Se despertó por query, pero la cola está vacía.");
-            // Devolvemos el "ticket" del worker que no usamos
-            sem_post(&sem_workers_libres); 
-            continue;
+        if (!q) continue;
+        while (!despachar_query_a_worker(q)) {
+            usleep(10000); // Espera breve si no hay worker libre
         }
-        // 3. Despacha la Query (ahora SÍ encontrará un worker)
-        despachar_query_a_worker(q);
+    }
+    return NULL;
+}
+
+// --- PRIORIDADES CON DESALOJO Y AGING ---
+// Aging: reduce la prioridad (mejora) de las queries en READY cada intervalo
+void* aging_thread(void* _) {
+    int tiempo_aging = config_get_int_value(config_master, "TIEMPO_AGING");
+    if (tiempo_aging <= 0) return NULL;
+    while (1) {
+        usleep(tiempo_aging * 1000);
+        pthread_mutex_lock(&mutex_cola);
+        for (int i = 0; i < list_size(cola_ready); i++) {
+            query_t* q = list_get(cola_ready, i);
+            if (q->prioridad > 0) {
+                int old = q->prioridad;
+                q->prioridad--;
+                log_info(logger_master, "##%d Cambio de prioridad: %d - %d", q->id, old, q->prioridad);
+            }
+        }
+        pthread_mutex_unlock(&mutex_cola);
+    }
+    return NULL;
+}
+
+// Devuelve la query de mayor prioridad (menor valor) de la cola READY
+query_t* obtener_siguiente_ready_prioridad() {
+    pthread_mutex_lock(&mutex_cola);
+    if (list_is_empty(cola_ready)) {
+        pthread_mutex_unlock(&mutex_cola);
+        return NULL;
+    }
+    int idx = 0;
+    int mejor = ((query_t*)list_get(cola_ready, 0))->prioridad;
+    for (int i = 1; i < list_size(cola_ready); i++) {
+        query_t* q = list_get(cola_ready, i);
+        if (q->prioridad < mejor) {
+            mejor = q->prioridad;
+            idx = i;
+        }
+    }
+    query_t* q = list_remove(cola_ready, idx);
+    pthread_mutex_unlock(&mutex_cola);
+    return q;
+}
+
+void* planificador_prioridades_aging(void* _) {
+    // Lanzar hilo de aging
+    pthread_t hilo_aging;
+    pthread_create(&hilo_aging, NULL, aging_thread, NULL);
+    pthread_detach(hilo_aging);
+    while (1) {
+        sem_wait(&sem_queries_ready);
+        query_t* q = obtener_siguiente_ready_prioridad();
+        if (!q) continue;
+        while (!despachar_query_a_worker(q)) {
+            // Desalojo: Si hay una query en ejecución con menor prioridad, desalojar
+            // (TO DO: Implementar lógica de desalojo real)
+            usleep(10000);
+        }
     }
     return NULL;
 }

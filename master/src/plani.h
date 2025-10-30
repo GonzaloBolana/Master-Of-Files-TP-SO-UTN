@@ -63,6 +63,7 @@ extern int next_query_id;
 
 void* forward_worker_to_query(void* arg); 
 void* planificador_fifo(void* _);
+void* planificador_prioridades_aging(void* _);
 void inicializar_plani();
 void agregar_a_ready(query_t* q);
 void hilo_planificador();
