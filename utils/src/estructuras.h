@@ -3,7 +3,6 @@
 
 #include<commons/collections/list.h>
 
-
 //Codigos de operación.
 
 typedef struct {
@@ -45,7 +44,7 @@ typedef enum {
 */
 
 typedef enum { //FIFO y Prioridades con Aging.
-	FIFO, PCA
+	FIFO, PRIORIDADES
 } t_algoritmoPlanificacion;
 
 typedef struct {
@@ -73,13 +72,16 @@ typedef struct
 
 // Esta es una página virtual (la entrada en la "libreta de direcciones")
 typedef struct {
-    int numero_pagina;  // El "ID" de la página (0, 1, 2...)
-    // Mapeo
-    bool bit_presencia;    // ¿Está en la memoria física (el malloc)?
-    int frame_donde_esta;  // ¿En qué "marco" (frame) de la memoria física está?
-    // Algoritmo de reemplazo
-    bool bit_uso;
-    bool bit_modificado;
+    int numero_pagina;     // El ID de esta página (0, 1, 2, ...).
+    
+    // --- BITS DE ESTADO ---
+    bool bit_presencia;    // (P) ¿Está en la RAM (en el malloc) ahora mismo?
+    bool bit_uso;          // (U) ¿Se usó (leyó o escribió) recientemente? (Para el reemplazo)
+    bool bit_modificado;   // (M) ¿Se escribió? (Dirty bit, para saber si hay que guardarla en Storage)
+    
+    // --- MAPEO FÍSICO ---
+    int frame_donde_esta;  // ¿En qué N° de marco (de 0 a cantidad_total_de_marcos-1) está?
+                           // (-1 si bit_presencia es false).
 } t_pagina;
 
 
@@ -88,6 +90,34 @@ typedef struct {
     char* file_tag;        // "FILE:BASE", "FILE:DATOS", etc.
     t_list* paginas;       // Es una lista que contiene t_pagina*
 } t_tabla_de_paginas;
+
+typedef struct {
+    bool esta_libre;
+    // Punteros para saber quién lo ocupa (vital para el reemplazo)
+    t_tabla_de_paginas* tabla_dueña; 
+    t_pagina* pagina_dueña; 
+} t_frame_info;
+
+
+// Esta es la gran estructura que contiene todo tu sistema de memoria.
+typedef struct {
+    // --- La Memoria Física ---
+    void* memoria_principal;      // El puntero a tu gran malloc().
+    int tam_pagina;             // El tamaño de cada página/frame (viene del Storage).
+    int cant_frames_total;      // La cantidad total de frames en tu malloc.
+    
+    // Un array de t_frame para saber el estado de cada marco físico.
+    t_frame_info* tabla_de_frames;   // Tendrá [cant_frames_total] posiciones.
+
+    // --- La Memoria Virtual ---
+    // Tu lista de "archivos abiertos" en memoria.
+    t_list* lista_de_tablas_de_paginas; // Es una t_list* que contiene t_tabla_de_paginas*.
+    
+    // --- Puntero para CLOCK ---
+    int puntero_clock;          // Un índice (de 0 a cant_frames_total-1) 
+                                // que apunta al último frame revisado por CLOCK.
+
+} t_memoria_worker;
 
 
 #endif 

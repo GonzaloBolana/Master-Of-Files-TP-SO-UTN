@@ -1,11 +1,13 @@
 #include <../../utils/src/comunicacion.h>
 #include <pthread.h>
+#include <limits.h>
 
 #define BLOCK_SIZE 128 
 #define MAX_CLIENTES 10
 
 t_log *logger_storage;
 t_config* config_storage;
+char* punto_montaje;
 
 
 void atender_worker(void* argumentos);
@@ -17,6 +19,7 @@ int main(int argc, char* argv[])
     config_storage = iniciar_config("storage.config");
     int block_size = config_get_int_value(config_storage, "BLOCK_SIZE");
     char* puerto_escucha = config_get_string_value(config_storage, "PUERTO_ESCUCHA");
+    punto_montaje = config_get_string_value(config_storage, "PUNTO_MONTAJE");
     log_info(logger_storage, "## STORAGE inicializado - Puerto: %s - BLOCK_SIZE: %d", puerto_escucha, block_size);
     int server_fd = iniciar_servidor(puerto_escucha, logger_storage);  //IP y puerto sacados de la seccion de arch de config en Storage-consignas
     
@@ -100,9 +103,11 @@ void atender_worker(void* argumentos)
 
         free(recibido);
     }
+
     log_info(logger_storage, "## Worker %d desconectado.", id_worker);
     close(socket_worker);
-extern char* punto_montaje;
+}
+
 
 void mkdir_recursive(const char *path) {
     char tmp[PATH_MAX];
@@ -166,5 +171,3 @@ void eliminar_tag(char* nombre_file, char* tag);
 void truncar_file_tag(char* nombre_file, char* tag, int nuevo_tam);
 
 //los que faltan
-
-}
