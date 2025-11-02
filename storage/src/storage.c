@@ -128,7 +128,8 @@ void mkdir_recursive(const char *path) {
     }
     mkdir(tmp, 0777);
 }
-
+/*
+Lo muevo a otro archivo, para pruebas
 void crear_file_tag(char* nombre_file, char* tag) {
     char path_file[PATH_MAX];
     char path_tag[PATH_MAX];
@@ -171,3 +172,4 @@ void eliminar_tag(char* nombre_file, char* tag);
 void truncar_file_tag(char* nombre_file, char* tag, int nuevo_tam);
 
 //los que faltan
+*/
