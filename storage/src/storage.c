@@ -1,14 +1,16 @@
 #include <../../utils/src/comunicacion.h>
+#include <storage_fs.h>
 #include <pthread.h>
 #include <limits.h>
 
-#define BLOCK_SIZE 128 
 #define MAX_CLIENTES 10
 
 t_log *logger_storage;
 t_config* config_storage;
 char* punto_montaje;
 
+t_bitarray* g_bitmap; 
+int block_size;
 
 void atender_worker(void* argumentos);
 
@@ -17,7 +19,7 @@ int main(int argc, char* argv[])
 
     logger_storage = iniciar_logger("Storage.log", "STORAGE-LOG Inicializado", 1, LOG_LEVEL_INFO);
     config_storage = iniciar_config("storage.config");
-    int block_size = config_get_int_value(config_storage, "BLOCK_SIZE");
+    block_size = config_get_int_value(config_storage, "BLOCK_SIZE");
     char* puerto_escucha = config_get_string_value(config_storage, "PUERTO_ESCUCHA");
     punto_montaje = config_get_string_value(config_storage, "PUNTO_MONTAJE");
     log_info(logger_storage, "## STORAGE inicializado - Puerto: %s - BLOCK_SIZE: %d", puerto_escucha, block_size);
@@ -108,7 +110,7 @@ void atender_worker(void* argumentos)
     close(socket_worker);
 }
 
-
+/* Definida en storage_fs.c
 void mkdir_recursive(const char *path) {
     char tmp[PATH_MAX];
     char *p = NULL;
@@ -128,6 +130,7 @@ void mkdir_recursive(const char *path) {
     }
     mkdir(tmp, 0777);
 }
+*/
 /*
 Lo muevo a otro archivo, para pruebas
 void crear_file_tag(char* nombre_file, char* tag) {

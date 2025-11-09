@@ -13,13 +13,17 @@
 #include <sys/sendfile.h>
 #include <sys/stat.h>
 #include <time.h>
+#include <commons/bitarray.h>
 #include <commons/config.h>
 #include <commons/log.h>
+
 //comprobar variables compartidas en storage.c
 extern t_config* config_storage;
 extern t_log* logger_storage;
 extern char* punto_montaje;
-extern int BLOCK_SIZE;
+
+extern int block_size;
+extern t_bitarray* g_bitmap;
 
 static size_t FS_SIZE = 0;
 static int BLOCKS_COUNT = 0;
@@ -42,11 +46,11 @@ static int mkdir_p(const char* path) {
 }
 
 int reservar_bloque_fisico() {
-    aplicar_retardos_operacion();
+    //aplicar_retardos_operacion();
     for (int i = 0; i < BLOCKS_COUNT; ++i) {
-        int bit = bitmap_get_bit(i);
+        int bit = bitarray_test_bit(g_bitmap,i);
         if (bit == 0) {
-            if (bitmap_set_bit(i, 1) == 0) {
+            if (bitarray_test_bit(g_bitmap, i) == 1) {
                 log_info(logger_storage, "## - Bloque Físico Reservado - Número de Bloque: %d", i);
                 return i;
             }
@@ -58,7 +62,8 @@ int reservar_bloque_fisico() {
 
 int liberar_bloque_fisico(int index) {
     if (index < 0 || index >= BLOCKS_COUNT) return -1;
-    if (bitmap_set_bit(index, 0) == 0) {
+    bitarray_clean_bit(g_bitmap, index);
+    if (bitarray_test_bit(g_bitmap, index) == 0) {
         log_info(logger_storage, "## - Bloque Físico Liberado - Número de Bloque: %d", index);
         return 0;
     }
@@ -78,13 +83,13 @@ static int send_bytes_to_socket(int sockfd, void* buffer, size_t len) {
 }
 
 int send_block_size_on_handshake(int cliente_fd) {
-    int bs_net = BLOCK_SIZE;
+    int bs_net = block_size;
 
     if (send(cliente_fd, &bs_net, sizeof(int), 0) <= 0) {
         log_error(logger_storage, "Error enviando BLOCK_SIZE al cliente");
         return -1;
     }
-    log_info(logger_storage, "Enviado BLOCK_SIZE=%d al cliente", BLOCK_SIZE);
+    log_info(logger_storage, "Enviado BLOCK_SIZE=%d al cliente", block_size);
     return 0;
 }
 void mkdir_recursive(const char *path) {
@@ -106,39 +111,40 @@ void mkdir_recursive(const char *path) {
     }
     mkdir(tmp, 0777);
 }
-void crear_file_tag(char* nombre_file, char* tag) {
+int crear_file_tag(const char* nombre_file, const char* tag) {
     char path_file[PATH_MAX];
     char path_tag[PATH_MAX];
     char path_metadata[PATH_MAX];
     char path_logical[PATH_MAX];
 
-    sprintf(path_file, "%s/files/%s", punto_montaje, nombre_file);
-    sprintf(path_tag, "%s/%s", path_file, tag);
-    sprintf(path_metadata, "%s/metadata.config", path_tag);
-    sprintf(path_logical, "%s/logical_blocks", path_tag);
+    snprintf(path_file, PATH_MAX, "%s/files/%s", punto_montaje, nombre_file);
+    snprintf(path_tag, PATH_MAX, "%s/%s", path_file, tag);
+    snprintf(path_metadata, PATH_MAX, "%s/metadata.config", path_tag);
+    snprintf(path_logical, PATH_MAX, "%s/logical_blocks", path_tag);
 
-  mkdir_recursive(punto_montaje);
-mkdir_recursive(path_file);
-mkdir_recursive(path_tag);
-mkdir_recursive(path_logical);
+    mkdir_recursive(punto_montaje);
+    mkdir_recursive(path_file);
+    mkdir_recursive(path_tag);
+    mkdir_recursive(path_logical);
 
     printf("Intentando crear: %s\n", path_metadata);
 
     FILE* f = fopen(path_metadata, "w");
     if (f == NULL) {
         perror("Error al crear metadata.config");
-        return;
+        return -1;
     }
 
     fprintf(f, "TAMAÑO=0\nESTADO=WORK_IN_PROGRESS\nBLOCKS=[]\n");
     fclose(f);
 
     printf("File %s:%s creado correctamente en %s\n", nombre_file, tag, path_tag);
+    return 0;
 }
 
 int truncar_file_tag(const char* nombre_file, const char* tag, size_t new_size_bytes, int query_id) {
     //
-    int blocks_needed = (int)((new_size_bytes + BLOCK_SIZE - 1) / BLOCK_SIZE);
+    int blocks_needed = (int)((new_size_bytes + block_size - 1) / block_size);
     if (blocks_needed < 0) blocks_needed = 0;
 
     char dir_tag[PATH_MAX];
