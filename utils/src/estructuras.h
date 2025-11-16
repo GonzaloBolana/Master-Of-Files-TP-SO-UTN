@@ -14,16 +14,23 @@ typedef struct {
 
 typedef enum
 {
-	//Generales
-	MENSAJE,
-	PAQUETE, 
-	//Para Query
-	QUERY_INSTRUCCION, 
-	QUERY_RESULTADO,
-	//Para Worker
-	WORKER_STATUS, 
-	WORKER_FIN
-} op_code; 
+    // --- Generales ---
+    MENSAJE,                // Para enviar strings simples (ej: "FINALIZADA:OK")
+    PAQUETE,                // Para enviar colecciones (ej: la lista de instrucciones)
+
+    // --- Del Master al Worker ---
+    QUERY_INSTRUCCION,      // El paquete inicial que envía el Master con las instrucciones
+    MASTER_DESALOJAR,       // Orden del Master al Worker para que detenga la query
+
+    // --- Del Worker al Master ---
+    WORKER_DATO_LECTURA,    // El Worker devuelve el resultado de un READ
+    WORKER_FIN_OK,          // El Worker avisa que la query terminó exitosamente
+    WORKER_DESALOJADO_PC    // El Worker avisa que fue desalojado y devuelve su PC
+    
+    
+
+
+} op_code;
 
 typedef enum {
 	CREATE,

@@ -10,21 +10,6 @@
 
 #define MAX_WORKERS 32
 
-typedef struct {
-    int fd;
-    int worker_id;
-    bool ocupado;
-    time_t last_query_end_time; // timestamp de fin de última query
-} t_worker_entry;
-
-typedef struct forward_args {
-    int fd_worker;
-    int fd_query;
-    int id_worker;
-    int id_query;
-    int idx_worker; // para acceder rápido al worker
-} forward_args;
-
 typedef enum {
     READY,
     EXEC,
@@ -38,8 +23,25 @@ typedef struct {
     char contenido[256];     // lo que contiene la query (ruta de archivo, etc.)
     int socket_query_ctrl;   // socket con el cliente Query Control
     short prioridad;
+    int pc;
     estado_query_t estado;
 } query_t;
+typedef struct {
+    int fd;
+    int worker_id;
+    bool ocupado;
+    query_t* query_asignada;
+} t_worker_entry;
+
+typedef struct forward_args {
+    int fd_worker;
+    int fd_query;
+    int id_worker;
+    int id_query;
+    int idx_worker;
+    query_t* query;
+} forward_args;
+
 
 
 
@@ -67,5 +69,8 @@ void* planificador_prioridades_aging(void* _);
 void inicializar_plani();
 void agregar_a_ready(query_t* q);
 void hilo_planificador();
+
+int buscar_victima_para_desalojo(int prioridad_nueva);
+void desalojar_worker(int idx_victima);
 
 #endif
