@@ -190,7 +190,113 @@ void ejecutar_instrucciones(t_list* instrucciones, int socket_master, int query_
 
             free(data);
         }
+    
+        else if (strcmp(inst, "FLUSH") == 0)
+        {
+        
+            char* filetag = strtok(NULL, " ");
+            memoria_flush_file(filetag, query_id);
+            
+        }
+        
+        else if (strcmp(inst, "COMMIT") == 0)
+        {
+            char* filetag = strtok(NULL, " ");
+            memoria_flush_file(filetag, query_id); 
 
+            char filetag_copy[256]; 
+            strcpy(filetag_copy, filetag);
+            char* file = strtok(filetag_copy, ":");
+            char* tag  = strtok(NULL, ":");
+
+            int lfn = strlen(file);
+            int lt  = strlen(tag);
+
+            int op = OP_COMMIT; // <-- ¡Debes definir este op_code!
+            send(fd_storage, &op, sizeof(int), 0);
+            send(fd_storage, &lfn, sizeof(int), 0);
+            send(fd_storage, file, lfn, 0);
+            send(fd_storage, &lt, sizeof(int), 0);
+            send(fd_storage, tag, lt, 0);
+
+            int resp;
+            recv(fd_storage, &resp, sizeof(int), 0); // Esperar OK/ERROR
+            if (resp != RESP_OK)
+                log_error(logger_worker, "COMMIT falló en Storage");
+        }
+
+        else if (strcmp(inst, "DELETE") == 0)
+        {
+            char* filetag = strtok(NULL, " ");
+
+            // 1. Invalidar páginas de este file en la memoria interna
+            memoria_invalidar_tabla(filetag, query_id);
+
+            // 2. Enviar la orden de DELETE al Storage
+            //    (Usamos el mismo protocolo que con CREATE)
+            char filetag_copy[256];
+            strcpy(filetag_copy, filetag);
+            char* file = strtok(filetag_copy, ":");
+            char* tag  = strtok(NULL, ":");
+
+            int lfn = strlen(file);
+            int lt  = strlen(tag);
+
+            int op = OP_DELETE; // <-- ¡Debes definir este op_code!
+            send(fd_storage, &op, sizeof(int), 0);
+            send(fd_storage, &lfn, sizeof(int), 0);
+            send(fd_storage, file, lfn, 0);
+            send(fd_storage, &lt, sizeof(int), 0);
+            send(fd_storage, tag, lt, 0);
+
+            int resp;
+            recv(fd_storage, &resp, sizeof(int), 0); // Esperar OK/ERROR
+            if (resp != RESP_OK)
+                log_error(logger_worker, "DELETE falló en Storage");
+        }
+
+        else if (strcmp(inst, "TAG") == 0)
+        {
+            [cite_start]// Esta instrucción envía DOS file:tags al Storage [cite: 208-211]
+            char* filetag_origen = strtok(NULL, " ");
+            char* filetag_destino = strtok(NULL, " ");
+
+            // Parsear Origen
+            char ft_origen_copy[256];
+            strcpy(ft_origen_copy, filetag_origen);
+            char* file_o = strtok(ft_origen_copy, ":");
+            char* tag_o  = strtok(NULL, ":");
+            int lfn_o = strlen(file_o);
+            int lt_o  = strlen(tag_o);
+
+            // Parsear Destino
+            char ft_destino_copy[256];
+            strcpy(ft_destino_copy, filetag_destino);
+            char* file_d = strtok(ft_destino_copy, ":");
+            char* tag_d  = strtok(NULL, ":");
+            int lfn_d = strlen(file_d);
+            int lt_d  = strlen(tag_d);
+            
+            int op = OP_TAG; // <-- ¡Debes definir este op_code!
+            send(fd_storage, &op, sizeof(int), 0);
+
+            // Enviar Origen
+            send(fd_storage, &lfn_o, sizeof(int), 0);
+            send(fd_storage, file_o, lfn_o, 0);
+            send(fd_storage, &lt_o, sizeof(int), 0);
+            send(fd_storage, tag_o, lt_o, 0);
+
+            // Enviar Destino
+            send(fd_storage, &lfn_d, sizeof(int), 0);
+            send(fd_storage, file_d, lfn_d, 0);
+            send(fd_storage, &lt_d, sizeof(int), 0);
+            send(fd_storage, tag_d, lt_d, 0);
+
+            int resp;
+            recv(fd_storage, &resp, sizeof(int), 0); // Esperar OK/ERROR
+             if (resp != RESP_OK)
+                log_error(logger_worker, "TAG falló en Storage");
+        }
     
         else if (strcmp(inst, "END") == 0)
         {

@@ -1,178 +1,232 @@
-#include <../../utils/src/comunicacion.h>
-#include <storage_fs.h>
-#include <pthread.h>
-#include <limits.h>
+// storage/src/storage.c
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
 
-#define MAX_CLIENTES 10
+#include "../../utils/src/comunicacion.h" 
+#include "storage_fs.h"
+#include <commons/config.h>
+#include <commons/log.h>
 
-t_log *logger_storage;
+t_log* logger_storage;
 t_config* config_storage;
 char* punto_montaje;
-
-t_bitarray* g_bitmap; 
 int block_size;
 
-void atender_worker(void* argumentos);
+static int server_fd = -1;
 
-int main(int argc, char* argv[]) 
+void procesar_operacion_worker(int fd_worker);
+
+int main(int argc, char* argv[])
 {
-
-    logger_storage = iniciar_logger("Storage.log", "STORAGE-LOG Inicializado", 1, LOG_LEVEL_INFO);
+    logger_storage = iniciar_logger("Storage.log", "STORAGE", 1, LOG_LEVEL_INFO);
     config_storage = iniciar_config("storage.config");
-    block_size = config_get_int_value(config_storage, "BLOCK_SIZE");
-    char* puerto_escucha = config_get_string_value(config_storage, "PUERTO_ESCUCHA");
-    punto_montaje = config_get_string_value(config_storage, "PUNTO_MONTAJE");
-    log_info(logger_storage, "## STORAGE inicializado - Puerto: %s - BLOCK_SIZE: %d", puerto_escucha, block_size);
-    int server_fd = iniciar_servidor(puerto_escucha, logger_storage);  //IP y puerto sacados de la seccion de arch de config en Storage-consignas
-    
-    if (server_fd == -1) {
-        log_error(logger_storage, "Error al iniciar servidor Storage.");
-        terminar_programa(server_fd, logger_storage, config_storage);
-        return -1;
+
+    if (!config_storage) {
+        log_error(logger_storage, "No se pudo abrir storage.config");
+        return EXIT_FAILURE;
     }
 
-        log_info(logger_storage, "## Servidor escuchando conexiones entrantes...");
-        int id_worker = 1;
+    punto_montaje = config_get_string_value(config_storage, "PUNTO_MONTAJE");
+    block_size = config_get_int_value(config_storage, "BLOCK_SIZE");
+    char* puerto = config_get_string_value(config_storage, "PUERTO_ESCUCHA");
 
+    if (!punto_montaje || block_size <= 0 || !puerto) {
+        log_error(logger_storage, "Config incompleta: PUNTO_MONTAJE/BLOCK_SIZE/PUERTO_ESCUCHA obligatorios");
+        return EXIT_FAILURE;
+    }
+
+    storage_fs_init(punto_montaje, block_size, logger_storage);
+
+    server_fd = iniciar_servidor(puerto, logger_storage);
+    if (server_fd == -1) {
+        log_error(logger_storage, "No se pudo iniciar servidor en puerto %s", puerto);
+        return EXIT_FAILURE;
+    }
+
+    log_info(logger_storage, "## STORAGE inicializado - Puerto: %s - BLOCK_SIZE: %d - PUNTO_MONTAJE: %s",
+             puerto, block_size, punto_montaje);
 
     while (1) {
-        int cliente_fd = esperar_cliente(server_fd, logger_storage);
-        if (cliente_fd == -1) {
-            log_error(logger_storage, "Error al aceptar conexión de Worker.");
+        int fd_worker = esperar_cliente(server_fd, logger_storage);
+        if (fd_worker < 0) {
+            log_error(logger_storage, "Error aceptando cliente");
+            continue;
         }
-        
-        log_info(logger_storage, "Worker %d conectado.", id_worker);
-    
-        send(cliente_fd, &block_size, sizeof(int), 0);
-        log_info(logger_storage, "Tamaño de bloque enviado: %d", block_size);
-
-        t_args_worker* args = malloc(sizeof(t_args_worker));
-            args->fd = cliente_fd;
-            args->id = id_worker;
-            args->size = block_size;
-        
-        // 2. Creamos un hilo para atender al worker
-        pthread_t hilo_worker;
-        if (pthread_create(&hilo_worker, NULL, (void*)atender_worker, (void*)args) != 0) {
-            log_error(logger_storage, "Error al crear hilo para Worker %d", id_worker);
-            free(args);
-            close(cliente_fd);
-        } else {
-            pthread_detach(hilo_worker); // El hilo se libera solo al terminar
-            id_worker++; // Incrementamos el ID para el próximo worker
+        if (send(fd_worker, &block_size, sizeof(int), 0) <= 0) {
+            log_error(logger_storage, "Error en handshake block_size con worker");
+            close(fd_worker);
+            continue;
         }
 
+        log_info(logger_storage, "Worker conectado (fd=%d). Se envió BLOCK_SIZE=%d", fd_worker, block_size);
+
+        procesar_operacion_worker(fd_worker);
+
+        close(fd_worker);
+        log_info(logger_storage, "Worker desconectado (fd=%d).", fd_worker);
     }
-    close(server_fd);
+
+
+    config_destroy(config_storage);
     log_destroy(logger_storage);
+    close(server_fd);
     return 0;
 }
 
-void atender_worker(void* argumentos)
+void procesar_operacion_worker(int fd_worker)
 {
-    t_args_worker* args = (t_args_worker*)argumentos;
-    int socket_worker = args->fd;
-    int id_worker = args->id;
-    int block_size = args->size;
-    free(args); // Liberamos la memoria de los argumentos
-
-
     while (1) {
-
-        char* recibido = recibir_mensaje(socket_worker, logger_storage);
-        
-        if (recibido == NULL) {
-            break;
-        }
-        if (strncmp(recibido, "READ", 4) == 0) {
-            char* filetag = recibido + 5; // salta "READ "
-            log_info(logger_storage, "## Worker %d: operación READ sobre %s", id_worker, filetag);
-            log_info(logger_storage, "## Worker %d: resultado 'ValorSimulado'", id_worker);
-        }
-        else if (strncmp(recibido, "WRITE", 5) == 0) {
-            char* filetag = strtok(recibido + 6, "|");
-            char* valor = strtok(NULL, "|");
-            log_info(logger_storage, "## Worker %d: operación WRITE sobre %s - valor: %s", id_worker, filetag, valor);
-        }
-        else if (strncmp(recibido, "FIN", 3) == 0) {
-            log_info(logger_storage, "## Worker %d: ejecución finalizada.", id_worker);
-            free(recibido);
-            break;
-        }
-        else {
-            log_warning(logger_storage, "## Worker %d: instrucción desconocida: %s", id_worker, recibido);
+        op_code op = recibir_operacion(fd_worker);
+        if (op == -1) {
+            // socket cerrado o error
+            return;
         }
 
-        free(recibido);
-    }
+        int query_id = 0;
+ 
+        if (recv(fd_worker, &query_id, sizeof(int), MSG_WAITALL) <= 0) {
+            log_warning(logger_storage, "Query id no recibido. Cortando conexión.");
+            return;
+        }
 
-    log_info(logger_storage, "## Worker %d desconectado.", id_worker);
-    close(socket_worker);
+        switch (op) {
+            case OP_STORAGE_CREATE: {
+                char* filetag = recibir_mensaje(fd_worker, logger_storage);
+                if (!filetag) break;
+                log_info(logger_storage, "##%d - CREATE %s", query_id, filetag);
+                char* file = strdup(filetag);
+                char* tag = strchr(file, ':');
+                if (!tag) {
+                    log_error(logger_storage, "Formato inválido en CREATE: %s", filetag);
+                } else {
+                    *tag = 0; tag++;
+                    crear_file_tag(file, tag);
+                }
+                free(file);
+                free(filetag);
+                break;
+            }
+
+            case OP_STORAGE_TRUNCATE: {
+                char* filetag = recibir_mensaje(fd_worker, logger_storage);
+                if (!filetag) break;
+                int nuevo_tam = 0;
+                recv(fd_worker, &nuevo_tam, sizeof(int), MSG_WAITALL);
+                log_info(logger_storage, "##%d - TRUNCATE %s -> %d bytes", query_id, filetag, nuevo_tam);
+                char* file = strdup(filetag);
+                char* tag = strchr(file, ':');
+                if (!tag) log_error(logger_storage, "Formato inválido en TRUNCATE: %s", filetag);
+                else { *tag = 0; tag++; truncar_file_tag(file, tag, (size_t)nuevo_tam, query_id); }
+                free(file); free(filetag);
+                break;
+            }
+
+            case OP_STORAGE_TAG: {
+                char* origen = recibir_mensaje(fd_worker, logger_storage);
+                char* destino = recibir_mensaje(fd_worker, logger_storage);
+                if (!origen || !destino) { free(origen); free(destino); break; }
+                log_info(logger_storage, "##%d - TAG %s -> %s", query_id, origen, destino);
+                char* f1 = strdup(origen);
+                char* t1 = strchr(f1, ':');
+                char* f2 = strdup(destino);
+                char* t2 = strchr(f2, ':');
+                if (!t1 || !t2) { log_error(logger_storage, "Formato inválido en TAG"); }
+                else {
+                    *t1 = 0; t1++;
+                    *t2 = 0; t2++;
+                    crear_tag(f1, t1, t2);
+                }
+                free(f1); free(f2); free(origen); free(destino);
+                break;
+            }
+
+            case OP_STORAGE_DELETE: {
+                char* filetag = recibir_mensaje(fd_worker, logger_storage);
+                if (!filetag) break;
+                log_info(logger_storage, "##%d - DELETE %s", query_id, filetag);
+                char* file = strdup(filetag);
+                char* tag = strchr(file, ':');
+                if (!tag) log_error(logger_storage, "Formato inválido en DELETE: %s", filetag);
+                else { *tag = 0; tag++; eliminar_tag(file, tag); }
+                free(file); free(filetag);
+                break;
+            }
+
+            case OP_STORAGE_COMMIT: {
+                char* filetag = recibir_mensaje(fd_worker, logger_storage);
+                if (!filetag) break;
+                log_info(logger_storage, "##%d - COMMIT %s", query_id, filetag);
+                char* file = strdup(filetag);
+                char* tag = strchr(file, ':');
+                if (!tag) log_error(logger_storage, "Formato inválido en COMMIT: %s", filetag);
+                else { *tag = 0; tag++; marcar_commit(file, tag); }
+                free(file); free(filetag);
+                break;
+            }
+
+            case OP_STORAGE_PEDIR_BLOQUE: {
+                int nro_pag = -1;
+                int len = 0;
+                recv(fd_worker, &nro_pag, sizeof(int), MSG_WAITALL);
+                recv(fd_worker, &len, sizeof(int), MSG_WAITALL);
+                if (len <= 0) { log_error(logger_storage, "Len filetag inválido"); break; }
+                char* filetag = malloc(len);
+                recv(fd_worker, filetag, len, MSG_WAITALL);
+                log_info(logger_storage, "##%d - PEDIR BLOQUE %s pagina %d", query_id, filetag, nro_pag);
+
+                char* file = strdup(filetag);
+                char* tag = strchr(file, ':');
+                if (!tag) {
+                    log_error(logger_storage, "Formato inválido en PEDIR_BLOQUE: %s", filetag);
+                   
+                    char* zeros = calloc(1, block_size);
+                    send(fd_worker, zeros, block_size, 0);
+                    free(zeros);
+                } else {
+                    *tag = 0; tag++;
+                    void* datos = leer_bloque_logico(file, tag, nro_pag);
+                    if (!datos) {
+                        char* zeros = calloc(1, block_size);
+                        send(fd_worker, zeros, block_size, 0);
+                        free(zeros);
+                    } else {
+                        send(fd_worker, datos, block_size, 0);
+                        free(datos);
+                    }
+                }
+                free(file); free(filetag);
+                break;
+            }
+
+            case OP_STORAGE_ENVIAR_BLOQUE: {
+                int nro_pag = -1;
+                int len = 0;
+                recv(fd_worker, &nro_pag, sizeof(int), MSG_WAITALL);
+                recv(fd_worker, &len, sizeof(int), MSG_WAITALL);
+                if (len <= 0) { log_error(logger_storage, "Len filetag inválido en ENVIAR_BLOQUE"); break; }
+                char* filetag = malloc(len);
+                recv(fd_worker, filetag, len, MSG_WAITALL);
+                void* datos = malloc(block_size);
+                recv(fd_worker, datos, block_size, MSG_WAITALL);
+                log_info(logger_storage, "##%d - ENVIAR BLOQUE %s pagina %d", query_id, filetag, nro_pag);
+
+                char* file = strdup(filetag);
+                char* tag = strchr(file, ':');
+                if (!tag) {
+                    log_error(logger_storage, "Formato inválido en ENVIAR_BLOQUE: %s", filetag);
+                } else {
+                    *tag = 0; tag++;
+                    escribir_bloque_logico(file, tag, nro_pag, datos);
+                }
+                free(file); free(filetag); free(datos);
+                break;
+            }
+
+            default:
+                log_warning(logger_storage, "OpCode desconocido: %d", op);
+                break;
+        } 
+    } 
 }
-
-/* Definida en storage_fs.c
-void mkdir_recursive(const char *path) {
-    char tmp[PATH_MAX];
-    char *p = NULL;
-    size_t len;
-
-    snprintf(tmp, sizeof(tmp), "%s", path);
-    len = strlen(tmp);
-    if (tmp[len - 1] == '/')
-        tmp[len - 1] = 0;
-
-    for (p = tmp + 1; *p; p++) {
-        if (*p == '/') {
-            *p = 0;
-            mkdir(tmp, 0777);
-            *p = '/';
-        }
-    }
-    mkdir(tmp, 0777);
-}
-*/
-/*
-Lo muevo a otro archivo, para pruebas
-void crear_file_tag(char* nombre_file, char* tag) {
-    char path_file[PATH_MAX];
-    char path_tag[PATH_MAX];
-    char path_metadata[PATH_MAX];
-    char path_logical[PATH_MAX];
-
-    sprintf(path_file, "%s/files/%s", punto_montaje, nombre_file);
-    sprintf(path_tag, "%s/%s", path_file, tag);
-    sprintf(path_metadata, "%s/metadata.config", path_tag);
-    sprintf(path_logical, "%s/logical_blocks", path_tag);
-
-  mkdir_recursive(punto_montaje);
-mkdir_recursive(path_file);
-mkdir_recursive(path_tag);
-mkdir_recursive(path_logical);
-
-    printf("Intentando crear: %s\n", path_metadata);
-
-    FILE* f = fopen(path_metadata, "w");
-    if (f == NULL) {
-        perror("Error al crear metadata.config");
-        return;
-    }
-
-    fprintf(f, "TAMAÑO=0\nESTADO=WORK_IN_PROGRESS\nBLOCKS=[]\n");
-    fclose(f);
-
-    printf("File %s:%s creado correctamente en %s\n", nombre_file, tag, path_tag);
-}
-//Consigna: Esta operación creará un nuevo File dentro del FS.
-//Para ello recibirá el nombre del File y un Tag inicial para crearlo.
-//Deberá crear el archivo de metadata en estado WORK_IN_PROGRESS y no asignarle ningún bloque.
-
-//TO DO
-
-void crear_tag(char* file_origen, char* tag_origen, char* tag_dest);
-
-void eliminar_tag(char* nombre_file, char* tag);
-
-void truncar_file_tag(char* nombre_file, char* tag, int nuevo_tam);
-
-//los que faltan
-*/

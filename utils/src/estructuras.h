@@ -13,6 +13,7 @@ typedef struct {
 } t_instruccion;
 
 typedef enum
+
 {
     // --- Generales ---
     MENSAJE,                // Para enviar strings simples (ej: "FINALIZADA:OK")
@@ -27,7 +28,19 @@ typedef enum
     WORKER_FIN_OK,          // El Worker avisa que la query terminó exitosamente
     WORKER_DESALOJADO_PC    // El Worker avisa que fue desalojado y devuelve su PC
     
+    OP_CREATE,
+    OP_TRUNCATE,
+    OP_COMMIT,
+    OP_DELETE,
+    OP_TAG,
     
+    // Para Paginación (Worker <-> Storage)
+    OP_STORAGE_PEDIR_BLOQUE,   // Worker le pide un bloque al Storage (Page Fault)
+    OP_STORAGE_ENVIAR_BLOQUE,  // Worker le manda un bloque al Storage (Página sucia)
+
+    // --- Del Storage al Worker (Respuestas) ---
+    RESP_OK,
+    RESP_ERROR
 
 
 } op_code;
