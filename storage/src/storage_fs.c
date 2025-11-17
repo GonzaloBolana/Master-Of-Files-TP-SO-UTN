@@ -211,3 +211,4 @@ int truncar_file_tag(const char* nombre_file, const char* tag, size_t new_size_b
     log_info(logger_storage, "##%d - File Truncado %s:%s - Tamaño: %zu", query_id, nombre_file, tag, new_size_bytes);
     return 0;
 }
+

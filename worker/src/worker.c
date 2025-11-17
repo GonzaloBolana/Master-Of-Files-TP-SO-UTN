@@ -1,107 +1,79 @@
-#include <../../utils/src/comunicacion.h>
-#include <estructuras.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 #include <sys/select.h>
+
+#include "../../utils/src/comunicacion.h"
+#include "estructuras.h"
 
 t_log* logger_worker;
 t_config* config_worker;
 
-t_memoria_worker* administrador_memoria; 
+int fd_storage;    
+int fd_master;
+
+t_memoria_worker* administrador_memoria;
 int retardo_memoria;
+int block_size;
 
-void ejecutar_instrucciones(t_list* instrucciones, int socket_master, int query_id, int pc_inicial);
-
-t_memoria_worker* inicializar_memoria(int tam_total_memoria, int tam_pagina);
 bool hay_mensaje_en_socket(int socket_fd);
 void memoria_flush_all(int query_id);
 
-int main(int argc, char* argv[]) 
+t_memoria_worker* inicializar_memoria(int tam_total, int tam_pag);
+void ejecutar_instrucciones(t_list* instrucciones, int socket_master, int query_id, int pc_inicial);
+
+int main(int argc, char* argv[])
 {
-/*
-   if (argc < 3) {
-        printf("Error: Faltan argumentos. Uso: ./worker [config_path] [worker_id]\n");
-        return EXIT_FAILURE;
-    }
-    char* config_path = argv[1];
-    int id_worker = atoi(argv[2]);
- */
-//int id_worker = atoi(argv[2]); // Por este tira Worker 0.
-int id_worker;
-printf("Darle un ID al worker (Elegí el num por orden de ejecucion 1 , 2 ... 32)":); //Esto es provisorio es a modo de prueba 
-scanf("%d", &id_worker);
-  logger_worker = iniciar_logger("Worker.log", "WORKER-LOG", 1, LOG_LEVEL_INFO); //REVISAR, quizas deberia ser universal
-  log_info(logger_worker, "WORKER-LOG Inicializado");
-  config_worker = iniciar_config("worker.config");
+    logger_worker = iniciar_logger("Worker.log", "WORKER", 1, LOG_LEVEL_INFO);
+    config_worker = iniciar_config("worker.config");
 
+    char* ip_master   = config_get_string_value(config_worker, "IP_MASTER");
+    char* port_master = config_get_string_value(config_worker, "PUERTO_MASTER");
 
-  // Obtenemos la config
-    char* ip_master = config_get_string_value(config_worker, "IP_MASTER");
-    char* puerto_master = config_get_string_value(config_worker, "PUERTO_MASTER");
+    char* ip_storage  = config_get_string_value(config_worker, "IP_STORAGE");
+    char* port_storage= config_get_string_value(config_worker, "PUERTO_STORAGE");
 
-    char * ip_storage = config_get_string_value(config_worker,"IP_STORAGE");
-    char * puerto_storage = config_get_string_value(config_worker,"PUERTO_STORAGE");
-    int tam_memoria = config_get_int_value(config_worker,"TAM_MEMORIA");
-    retardo_memoria = config_get_int_value(config_worker,"RETARDO_MEMORIA"); 
-    char * algorithm_reempl = config_get_string_value(config_worker,"ALGORITMO_REEMPLAZO");
-    char * path_queries = config_get_string_value(config_worker,"PATH_QUERIES");
+    int tam_memoria   = config_get_int_value(config_worker, "TAM_MEMORIA");
+    retardo_memoria   = config_get_int_value(config_worker, "RETARDO_MEMORIA");
 
-    
-
-
-    int fd_storage = crear_conexion(ip_storage, puerto_storage, logger_worker);
-    if(fd_storage == -1) {
+   
+    fd_storage = crear_conexion(ip_storage, port_storage, logger_worker);
+    if (fd_storage <= 0) {
         log_error(logger_worker, "No se pudo conectar al Storage");
-        return 1;
-    }else if(fd_storage == 0)
-    {
-        log_info(logger_worker, "## Se pudo conectar al Storage");
+        exit(1);
     }
 
-    //recibir el tamaño del bloque 
-    int block_size; //variable local para guardar el tam
-     recv(fd_storage, &block_size, sizeof(int), MSG_WAITALL);
-    log_info(logger_worker, ">> BLOCK_SIZE recibido: %d", block_size);
-    //nota interna: el handshaker donde va? 
 
-    // --- ¡AÑADIR INICIALIZACIÓN DE MEMORIA! ---
-    // Creamos nuestro "Administrador de Memoria" con el malloc único
+    recv(fd_storage, &block_size, sizeof(int), MSG_WAITALL);
+    log_info(logger_worker, "BLOCK_SIZE recibido del Storage: %d", block_size);
+
+
     administrador_memoria = inicializar_memoria(tam_memoria, block_size);
-    if (administrador_memoria == NULL) {
-        log_error(logger_worker, "No se pudo inicializar la memoria. Abortando.");
-        // (Aquí deberías liberar fd_storage, config, logger, etc.)
-        return EXIT_FAILURE;
+
+    fd_master = crear_conexion(ip_master, port_master, logger_worker);
+    if (fd_master <= 0) {
+        log_error(logger_worker, "No se pudo conectar al Master");
+        exit(1);
     }
-    log_info(logger_worker, "Memoria principal (malloc único) creada: %d frames de %d bytes c/u.", 
-             administrador_memoria->cant_frames_total, administrador_memoria->tam_pagina);
-
-    //NOs conectamos al masster
-
-    int fd_master= crear_conexion(ip_master, puerto_master, logger_worker);
-    if(fd_master == -1) {
-        log_error(logger_worker, "No se pudo conectar al Master, que lastima :C");
-        terminar_programa(fd_master, logger_worker, config_worker);
-        return 1;
-    }
-    log_info(logger_worker, ">> Master conectado!");
-
-    //Para que el master pueda saber que quien se conecta es un worker, le envia un entero
-    int tipo= 1;
-    send(fd_master, &tipo, sizeof(int),0);
 
 
-    //Le envio el id al master
-    ///int id_worker=1; //cada id es unico
+    int tipo = 1;
+    send(fd_master, &tipo, sizeof(int), 0);
+
+    int id_worker = config_get_int_value(config_worker, "ID_WORKER");
     send(fd_master, &id_worker, sizeof(int), 0);
-    log_info(logger_worker,"ID %d enviado, esperando confirmación", id_worker);
 
-    while(1) {
+    while (1) {
         op_code codigo = recibir_operacion(fd_master);
+
         if (codigo == -1) {
-            log_error(logger_worker, "Se perdió la conexión con el Master. Terminando Worker.");
+            log_error(logger_worker, "Master desconectado.");
             break;
         }
+
         if (codigo != QUERY_INSTRUCCION) {
-            log_error(logger_worker, "Se esperaba un paquete de instrucciones, se recibió el código: %d", codigo);
-            continue; // Espera al siguiente mensaje válido
+            log_warning(logger_worker, "Se esperaba QUERY_INSTRUCCION. Llegó %d", codigo);
+            continue;
         }
 
         t_list* instrucciones = recibir_paquete(fd_master);
@@ -111,134 +83,209 @@ scanf("%d", &id_worker);
         recv(fd_master, &query_id, sizeof(int), MSG_WAITALL);
         recv(fd_master, &pc_inicial, sizeof(int), MSG_WAITALL);
 
-        log_info(logger_worker, "## Query %d: Recibidas %d instrucciones con prioridad %d (PC inicial: %d).",
-                 query_id, list_size(instrucciones), prioridad, pc_inicial);
-
         ejecutar_instrucciones(instrucciones, fd_master, query_id, pc_inicial);
-        //list_destroy_and_destroy_elements(instrucciones, free);
     }
+
     terminar_programa(fd_master, logger_worker, config_worker);
     return 0;
 }
 
 void ejecutar_instrucciones(t_list* instrucciones, int socket_master, int query_id, int pc_inicial)
 {
-    // Usamos el Program Counter que nos da el Master.
-    for (int pc = pc_inicial; pc < list_size(instrucciones); pc++) {
-        
-        //Antes de ejecutar, chequeamos si el Master nos "echó".
+    for (int pc = pc_inicial; pc < instrucciones->elements_count; pc++)
+    {
+  
         if (hay_mensaje_en_socket(socket_master)) {
-            op_code op;
-            recv(socket_master, &op, sizeof(op_code), 0); // Leer el mensaje
+            op_code opcode;
+            recv(socket_master, &opcode, sizeof(op_code), 0);
 
-            //Desalojamos el worker del master
-            if (op == MASTER_DESALOJAR) {
-                log_warning(logger_worker, "## Query %d: Desalojada por Master. PC actual: %d", query_id, pc);
+            if (opcode == MASTER_DESALOJAR) {
+                log_warning(logger_worker, "Query %d desalojada. PC=%d", query_id, pc);
+
                 memoria_flush_all(query_id);
-                // Respondemos con nuestro PC
-                op_code rta = WORKER_DESALOJADO_PC;
-                send(socket_master, &rta, sizeof(op_code), 0);
+
+                op_code r = WORKER_DESALOJADO_PC;
+                send(socket_master, &r, sizeof(op_code), 0);
                 send(socket_master, &pc, sizeof(int), 0);
-                
-                // NO liberamos la lista, el Master la necesita.
-                // Simplemente salimos de la función.
-                return; 
+
+                return;
             }
         }
-        
-        //Si no nos echaron, ejecutamos la instrucción actual
-        char* linea = (char*)list_get(instrucciones, pc); // Usamos 'pc' como índice
-        log_info(logger_worker, "## Query %d: EXEC - PC: %d - %s", query_id, pc, linea);
-        
-        if (strncmp(linea, "READ", 4) == 0) 
-        {
-        
-            log_info(logger_worker, "Acceso a memoria (READ). Aplicando retardo de %d ms.", retardo_memoria);
-            usleep(retardo_memoria * 1000); 
 
-            // (Acá va tu lógica de memoria_leer(...) que hicimos antes)
-            char* datos_leidos_simulados = "DATO_LEIDO_DE_MEMORIA"; // Simulación
+        char* linea = list_get(instrucciones, pc);
 
-            op_code rta_read = WORKER_DATO_LECTURA;
-            send(socket_master, &rta_read, sizeof(op_code), 0);
-            
-            enviar_mensaje(datos_leidos_simulados, socket_master); 
-        }
-        else if (strncmp(linea, "WRITE", 5) == 0)
-        {
-            log_info(logger_worker, "Acceso a memoria (WRITE). Aplicando retardo de %d ms.", retardo_memoria);
-            usleep(retardo_memoria * 1000); 
+        log_info(logger_worker, "## Query %d: EXEC PC=%d - %s", query_id, pc, linea);
 
-            // (Acá va tu lógica de memoria_escribir(...) que hicimos antes)
-            // ...
-        }
-        else 
+        char buffer[256];
+        strcpy(buffer, linea);
+
+        char* inst = strtok(buffer, " ");
+
+        if (strcmp(inst, "CREATE") == 0)
         {
-            
-            log_info(logger_worker, "## Query %d: - Instrucción (no-memoria) realizada: %s", query_id, linea);
+            char* filetag = strtok(NULL, " ");
+            char* file = strtok(filetag, ":");
+            char* tag  = strtok(NULL, ":");
+
+            int lfn = strlen(file);
+            int lt  = strlen(tag);
+
+            int op = OP_CREATE;
+            send(fd_storage, &op, sizeof(int), 0);
+            send(fd_storage, &lfn, sizeof(int), 0);
+            send(fd_storage, file, lfn, 0);
+            send(fd_storage, &lt, sizeof(int), 0);
+            send(fd_storage, tag, lt, 0);
+
+            int resp;
+            recv(fd_storage, &resp, sizeof(int), 0);
+            if (resp != RESP_OK)
+                log_error(logger_worker, "CREATE falló en Storage");
         }
+
+        else if (strcmp(inst, "TRUNCATE") == 0)
+        {
+            char* filetag = strtok(NULL, " ");
+            size_t new_size = atoi(strtok(NULL, " "));
+
+            char* file = strtok(filetag, ":");
+            char* tag  = strtok(NULL, ":");
+
+            int ln = strlen(file);
+            int lt = strlen(tag);
+
+            int op = OP_TRUNCATE;
+            send(fd_storage, &op, sizeof(int), 0);
+            send(fd_storage, &ln, sizeof(int), 0);
+            send(fd_storage, file, ln, 0);
+            send(fd_storage, &lt, sizeof(int), 0);
+            send(fd_storage, tag, lt, 0);
+            send(fd_storage, &new_size, sizeof(size_t), 0);
+
+            int resp;
+            recv(fd_storage, &resp, sizeof(int), 0);
+        }
+
+
+        else if (strcmp(inst, "WRITE") == 0)
+        {
+            char* filetag = strtok(NULL, " ");
+            int dir = atoi(strtok(NULL, " "));
+            char* contenido = strtok(NULL, "\n");
+
+            memoria_escribir_bytes(filetag, dir, strlen(contenido), contenido, query_id);
+        }
+
+        else if (strcmp(inst, "READ") == 0)
+        {
+            char* filetag = strtok(NULL, " ");
+            int dir = atoi(strtok(NULL, " "));
+            int size = atoi(strtok(NULL, " "));
+
+            void* data = memoria_leer_bytes(filetag, dir, size, query_id);
+
+            op_code r = WORKER_DATO_LECTURA;
+            send(socket_master, &r, sizeof(op_code), 0);
+            enviar_mensaje(data, socket_master);
+
+            free(data);
+        }
+
+    
+        else if (strcmp(inst, "END") == 0)
+        {
+            log_info(logger_worker, "## Query %d finalizada", query_id);
+            op_code r = WORKER_FIN_OK;
+            send(socket_master, &r, sizeof(op_code), 0);
+            break;
+        }
+
+    
     }
-    
-    // 4. Si terminamos el FOR (Lógica de la Versión 1)
-    log_info(logger_worker, "## Query %d: Finalizada (OK).", query_id);
-    
-    // Enviamos el OP_CODE de finalización
-    op_code rta_fin = WORKER_FIN_OK;
-    send(socket_master, &rta_fin, sizeof(op_code), 0);
-    
-    // Ahora que SÍ terminó, liberamos la memoria de las instrucciones
+
     list_destroy_and_destroy_elements(instrucciones, free);
 }
 
-/*
-void ejecutar_instrucciones(t_list* instrucciones, int socket_master, int query_id)
+
+
+bool hay_mensaje_en_socket(int socket_fd)
 {
-    for (int i = 0; i < list_size(instrucciones); i++) {
-        char* linea = (char*)list_get(instrucciones, i);
+    fd_set fds;
+    FD_ZERO(&fds);
+    FD_SET(socket_fd, &fds);
 
-        log_info(logger_worker, "## Query %d: EXEC - PC: %d - %s", query_id, i, linea);
-
-        if (strncmp(linea, "READ", 4) == 0) {
-
-            log_info(logger_worker, "Acceso a memoria (READ). Aplicando retardo de %d ms.", retardo_memoria);
-            usleep(retardo_memoria * 1000); // Convertir ms a microsegundos
-
-
-            char* argumento = linea + 5; // Asume el formato "READ <argumento>"
-            char mensaje_respuesta[256];
-            snprintf(mensaje_respuesta, sizeof(mensaje_respuesta), "LECTURA:%s:ValorSimulado", argumento);
-            
-            // SIEMPRE usa la función de paquetes para responder
-            enviar_mensaje(mensaje_respuesta, socket_master); 
-        }
-        else if (strncmp(linea, "WRITE", 5) == 0)
-        {
-            // ¡Es ESCRITURA! Aplicamos retardo de memoria.
-            log_info(logger_worker, "Acceso a memoria (WRITE). Aplicando retardo de %d ms.", retardo_memoria);
-            usleep(retardo_memoria * 1000); // Convertir ms a microsegundos
-
-            // --- ¡Aca va LA LÓGICA DEL PAGE FAULT! ---
-        }
-        else 
-        {
-            // No es READ ni WRITE (ej: CREATE, END), no aplica retardo de MEMORIA.
-            log_info(logger_worker, "## Query %d: - Instrucción (no-memoria) realizada: %s", query_id, linea);
-        }
-
-        // Agrega aquí la lógica para otras instrucciones como CREATE, WRITE, etc.
-
-        //usleep(300000); // Simula que está trabajando
-    }
-    
-    // Notifica al Master que la query terminó, usando un paquete
-    enviar_mensaje("FINALIZADA:OK", socket_master);
-    log_info(logger_worker, "## Query %d: Finalizada.", query_id);
+    struct timeval tv = {0,0};
+    return select(socket_fd + 1, &fds, NULL, NULL, &tv) > 0;
 }
 
-*/
+// ==================================================================
+//               DEFINICIÓN DE FUNCIONES HELPER
+// ==================================================================
 
-t_memoria_worker* inicializar_memoria(int tam_total_memoria, int tam_pagina) {
-    if (tam_pagina <= 0) {
+// ==================================================================
+//         HELPERS DE LÓGICA DE TABLAS (¡MUY IMPORTANTES!)
+// ==================================================================
+
+// Busca una tabla de páginas por nombre
+t_tabla_de_paginas* buscar_tabla_de_paginas(t_memoria_worker* admin, char* file_tag) {
+    for (int i = 0; i < list_size(admin->lista_de_tablas_de_paginas); i++) {
+        t_tabla_de_paginas* tabla = list_get(admin->lista_de_tablas_de_paginas, i);
+        if (strcmp(tabla->file_tag, file_tag) == 0) {
+            return tabla;
+        }
+    }
+    return NULL; // No se encontró
+}
+
+// Crea una nueva tabla de páginas vacía
+t_tabla_de_paginas* crear_tabla_de_paginas(t_memoria_worker* admin, char* file_tag) {
+    t_tabla_de_paginas* nueva_tabla = malloc(sizeof(t_tabla_de_paginas));
+    nueva_tabla->file_tag = strdup(file_tag);
+    nueva_tabla->paginas = list_create();
+    list_add(admin->lista_de_tablas_de_paginas, nueva_tabla);
+    return nueva_tabla;
+}
+
+// Busca una página (PTE) dentro de una tabla
+t_pagina* buscar_pagina_en_tabla(t_tabla_de_paginas* tabla, int numero_pagina) {
+    for (int i = 0; i < list_size(tabla->paginas); i++) {
+        t_pagina* pagina = list_get(tabla->paginas, i);
+        if (pagina->numero_pagina == numero_pagina) {
+            return pagina;
+        }
+    }
+    return NULL; // No se encontró
+}
+
+// Crea una nueva entrada de página (PTE) en una tabla
+t_pagina* crear_pagina_en_tabla(t_tabla_de_paginas* tabla, int numero_pagina) {
+    t_pagina* nueva_pagina = malloc(sizeof(t_pagina));
+    nueva_pagina->numero_pagina = numero_pagina;
+    nueva_pagina->frame_donde_esta = -1; // No está en memoria
+    nueva_pagina->bit_presencia = 0;
+    nueva_pagina->bit_modificado = 0;
+    nueva_pagina->bit_uso = 0;
+    nueva_pagina->tabla_asociada = tabla; // Link de vuelta a la tabla
+    list_add(tabla->paginas, nueva_pagina);
+    return nueva_pagina;
+}
+
+// Busca un frame libre en la tabla de frames
+int buscar_frame_libre(t_memoria_worker* admin) {
+    for (int i = 0; i < admin->cant_frames_total; i++) {
+        if (admin->tabla_de_frames[i].esta_libre) {
+            return i;
+        }
+    }
+    return -1; // No hay frames libres
+}
+
+// ==================================================================
+//               INICIALIZACIÓN Y FLUSH
+// ==================================================================
+
+t_memoria_worker* inicializar_memoria(int tam_total, int tam_pag) {
+    if (tam_pag <= 0) {
         log_error(logger_worker, "Error: Tamaño de página (block_size) no puede ser 0 o negativo.");
         return NULL;
     }
@@ -250,22 +297,20 @@ t_memoria_worker* inicializar_memoria(int tam_total_memoria, int tam_pagina) {
     }
 
     // --- 1. El ÚNICO MALLOC para los datos ---
-    admin_memoria->memoria_principal = malloc(tam_total_memoria);
+    admin_memoria->memoria_principal = malloc(tam_total);
     if (admin_memoria->memoria_principal == NULL) {
-        log_error(logger_worker, "Error: malloc no pudo alocar %d bytes para la memoria principal.", tam_total_memoria);
+        log_error(logger_worker, "Error: malloc no pudo alocar %d bytes para la memoria principal.", tam_total);
         free(admin_memoria);
         return NULL;
     }
-    // Opcional: Limpiar la memoria para evitar basura
-    memset(admin_memoria->memoria_principal, 0, tam_total_memoria);
+    memset(admin_memoria->memoria_principal, 0, tam_total);
 
     // --- 2. Configurar parámetros ---
-    admin_memoria->tam_pagina = tam_pagina;
-    admin_memoria->cant_frames_total = tam_total_memoria / tam_pagina;
+    admin_memoria->tam_pagina = tam_pag;
+    admin_memoria->cant_frames_total = tam_total / tam_pag;
     admin_memoria->puntero_clock = 0; // Para el algoritmo de reemplazo
 
     // --- 3. Inicializar la Tabla de Frames Físicos ---
-    // Usamos calloc para que todos los frames arranquen en 0 (esta_libre = false, punteros = NULL)
     admin_memoria->tabla_de_frames = calloc(admin_memoria->cant_frames_total, sizeof(t_frame_info));
     if (admin_memoria->tabla_de_frames == NULL) {
         log_error(logger_worker, "Error: calloc no pudo alocar la tabla de frames.");
@@ -282,27 +327,16 @@ t_memoria_worker* inicializar_memoria(int tam_total_memoria, int tam_pagina) {
     // --- 4. Inicializar la Lista de Tablas de Páginas (Virtual) ---
     admin_memoria->lista_de_tablas_de_paginas = list_create();
 
+    log_info(logger_worker, "Memoria interna inicializada: %d bytes, %d frames de %d bytes c/u.",
+             tam_total, admin_memoria->cant_frames_total, tam_pag);
+
     return admin_memoria;
-}
-
-
-bool hay_mensaje_en_socket(int socket_fd) {
-    fd_set read_fds;
-    FD_ZERO(&read_fds);
-    FD_SET(socket_fd, &read_fds);
-    
-    struct timeval tv;
-    tv.tv_sec = 0; // No esperar nada (0 segundos)
-    tv.tv_usec = 0; // No esperar nada (0 microsegundos)
-    
-    // select() devuelve la cantidad de sockets listos (> 0 si hay datos)
-    return select(socket_fd + 1, &read_fds, NULL, NULL, &tv) > 0;
 }
 
 // Busca todas las páginas "sucias" (modificadas) y las envía al Storage
 void memoria_flush_all(int query_id) {
     log_info(logger_worker, "Query %d: FLUSH implícito por desalojo/fin.", query_id);
-    int tam_pagina = administrador_memoria->tam_pagina;
+    int tam_pag = administrador_memoria->tam_pagina;
     
     // 1. Recorremos TODAS las tablas de páginas
     for(int i = 0; i < list_size(administrador_memoria->lista_de_tablas_de_paginas); i++) {
@@ -317,13 +351,319 @@ void memoria_flush_all(int query_id) {
                 log_warning(logger_worker, "Query %d: Flusheando página %d de %s (Frame %d)", 
                          query_id, pagina->numero_pagina, tabla->file_tag, pagina->frame_donde_esta);
                 
-                // --- (Acá va tu lógica de envío a Storage) ---
-                // void* puntero_a_datos = administrador_memoria->memoria_principal + (pagina->frame_donde_esta * tam_pagina);
-                // enviar_pagina_a_storage(fd_storage, tabla->file_tag, pagina->numero_pagina, puntero_a_datos);
-                // --- (Fin lógica Storage - SIMULACIÓN POR AHORA) ---
+                void* puntero_a_datos = administrador_memoria->memoria_principal + (pagina->frame_donde_esta * tam_pag);
+                escribir_pagina_en_storage(tabla->file_tag, pagina->numero_pagina, puntero_a_datos, query_id);
                 
                 pagina->bit_modificado = false; // La marcamos como "limpia"
             }
         }
     }
+}
+
+// ==================================================================
+//               LÓGICA DE MEMORIA VIRTUAL
+// ==================================================================
+// (Declaraciones de funciones que se llaman entre sí)
+t_pagina* obtener_pte_y_manejar_page_fault(char* file_tag_str, int numero_pagina, int query_id);
+void atender_page_fault(t_pagina* pagina_pte, char* file_tag_str, int query_id);
+int ejecutar_algoritmo_reemplazo(int query_id);
+
+/**
+ * @FUNCTION: memoria_leer_bytes
+ * @DESC: Lee 'tamanio' bytes desde una dirección lógica.
+ * Maneja accesos que cruzan páginas.
+ */
+void* memoria_leer_bytes(char* file_tag, int dir_logica, int tamanio, int query_id) {
+    void* buffer = malloc(tamanio);
+    int bytes_leidos = 0;
+    int tam_pag = administrador_memoria->tam_pagina;
+
+    while (bytes_leidos < tamanio) {
+        int dir_actual = dir_logica + bytes_leidos;
+        int nro_pagina = dir_actual / tam_pag;
+        int desplazamiento = dir_actual % tam_pag;
+
+        // 1. Obtener la Página (PTE) y manejar Page Fault si es necesario
+        t_pagina* pagina = obtener_pte_y_manejar_page_fault(file_tag, nro_pagina, query_id);
+        
+        // 2. Calcular cuánto leer de este frame
+        int bytes_a_leer = tam_pag - desplazamiento;
+        if (bytes_a_leer > (tamanio - bytes_leidos)) {
+            bytes_a_leer = tamanio - bytes_leidos;
+        }
+
+        // 3. Calcular dirección física y leer
+        int nro_frame = pagina->frame_donde_esta;
+        void* dir_fisica = administrador_memoria->memoria_principal + (nro_frame * tam_pag) + desplazamiento;
+        
+        memcpy(buffer + bytes_leidos, dir_fisica, bytes_a_leer);
+        bytes_leidos += bytes_a_leer;
+
+        // 4. Log de acceso
+        log_info(logger_worker, "Query %d: Acción: LEER - Dirección Física: %p - Tamaño: %d", query_id, dir_fisica, bytes_a_leer);
+    }
+    return buffer;
+}
+
+/**
+ * @FUNCTION: memoria_escribir_bytes
+ * @DESC: Escribe 'tamanio' bytes en una dirección lógica.
+ * Maneja accesos que cruzan páginas.
+ */
+void memoria_escribir_bytes(char* file_tag, int dir_logica, int tamanio, void* contenido, int query_id) {
+    int bytes_escritos = 0;
+    int tam_pag = administrador_memoria->tam_pagina;
+
+    while (bytes_escritos < tamanio) {
+        int dir_actual = dir_logica + bytes_escritos;
+        int nro_pagina = dir_actual / tam_pag;
+        int desplazamiento = dir_actual % tam_pag;
+
+        // 1. Obtener la Página (PTE) y manejar Page Fault si es necesario
+        t_pagina* pagina = obtener_pte_y_manejar_page_fault(file_tag, nro_pagina, query_id);
+
+        // 2. Calcular cuánto escribir en este frame
+        int bytes_a_escribir = tam_pag - desplazamiento;
+        if (bytes_a_escribir > (tamanio - bytes_escritos)) {
+            bytes_a_escribir = tamanio - bytes_escritos;
+        }
+
+        // 3. Calcular dirección física y escribir
+        int nro_frame = pagina->frame_donde_esta;
+        void* dir_fisica = administrador_memoria->memoria_principal + (nro_frame * tam_pag) + desplazamiento;
+        
+        memcpy(dir_fisica, contenido + bytes_escritos, bytes_a_escribir);
+        bytes_escritos += bytes_a_escribir;
+
+        // 4. MARCAR COMO SUCIA (MODIFICADA) y de USO
+        pagina->bit_modificado = 1;
+        
+        // 5. Log de acceso
+        log_info(logger_worker, "Query %d: Acción: ESCRIBIR - Dirección Física: %p - Tamaño: %d", query_id, dir_fisica, bytes_a_escribir);
+    }
+}
+
+// ==================================================================
+//               MANEJO DE PAGE FAULT Y REEMPLAZO
+// ==================================================================
+
+/**
+ * @FUNCTION: obtener_pte_y_manejar_page_fault
+ * @DESC: Es el corazón de la memoria virtual.
+ */
+t_pagina* obtener_pte_y_manejar_page_fault(char* file_tag_str, int numero_pagina, int query_id) {
+    // 1. Buscar la tabla de páginas para 'file_tag_str'
+    t_tabla_de_paginas* tabla = buscar_tabla_de_paginas(administrador_memoria, file_tag_str);
+    if (tabla == NULL) {
+        tabla = crear_tabla_de_paginas(administrador_memoria, file_tag_str);
+    }
+    
+    // 2. Buscar la página (PTE) en la tabla
+    t_pagina* pagina = buscar_pagina_en_tabla(tabla, numero_pagina);
+    if (pagina == NULL) {
+        pagina = crear_pagina_en_tabla(tabla, numero_pagina);
+    }
+    
+    // 3. Verificar si la página está en memoria (Bit de Presencia)
+    if (!pagina->bit_presencia) {
+        // ¡PAGE FAULT!
+        log_info(logger_worker, "Query %d: Memoria Miss - File: %s - Tag: ... - Pagina: %d", query_id, file_tag_str, numero_pagina);
+        atender_page_fault(pagina, file_tag_str, query_id);
+    }
+    
+    // 4. APLICAR RETARDO DE MEMORIA (por cada acceso)
+    log_info(logger_worker, "Query %d: Acceso a Memoria Interna. Aplicando retardo %d ms.", query_id, retardo_memoria);
+    usleep(retardo_memoria * 1000); 
+
+    // 5. Actualizar bits para LRU/CLOCK
+    pagina->bit_uso = 1; 
+    
+    return pagina;
+}
+
+void atender_page_fault(t_pagina* pagina_pte, char* file_tag_str, int query_id) {
+    // 1. Buscar un frame libre
+    int frame_libre = buscar_frame_libre(administrador_memoria);
+    
+    if (frame_libre == -1) {
+        // 2. No hay libres -> Ejecutar algoritmo de reemplazo
+        log_warning(logger_worker, "Query %d: Memoria llena. Buscando víctima para reemplazo.", query_id);
+        frame_libre = ejecutar_algoritmo_reemplazo(query_id);
+    }
+    
+    // 3. Traer la página del Storage
+    void* datos_del_storage = leer_pagina_de_storage(file_tag_str, pagina_pte->numero_pagina, query_id);
+    
+    // 4. Cargar los datos en el frame de memoria
+    void* direccion_frame = administrador_memoria->memoria_principal + (frame_libre * administrador_memoria->tam_pagina);
+    memcpy(direccion_frame, datos_del_storage, administrador_memoria->tam_pagina);
+    
+    // 5. Actualizar la metadata del frame y la PTE
+    administrador_memoria->tabla_de_frames[frame_libre].esta_libre = false;
+    administrador_memoria->tabla_de_frames[frame_libre].pagina_asignada = pagina_pte;
+    
+    pagina_pte->bit_presencia = 1;
+    pagina_pte->bit_modificado = 0; // Acaba de cargarse, no está modificada
+    pagina_pte->bit_uso = 1;        // Se acaba de usar
+    pagina_pte->frame_donde_esta = frame_libre;
+    
+    log_info(logger_worker, "Query %d: Se asigna el Marco: %d a la Página: %d perteneciente al File: %s Tag: ...", 
+             query_id, frame_libre, pagina_pte->numero_pagina, file_tag_str);
+             
+    log_info(logger_worker, "Query %d: Memoria Add - File: %s - Tag: ... - Pagina: %d - Marco: %d", 
+             query_id, file_tag_str, pagina_pte->numero_pagina, frame_libre);
+    
+    free(datos_del_storage);
+}
+
+int ejecutar_algoritmo_reemplazo(int query_id) {
+    char* algoritmo = config_get_string_value(config_worker, "ALGORITMO_REEMPLAZO");
+    int frame_victima = -1;
+
+    // --- IMPLEMENTACIÓN DE CLOCK-M ---
+    if (strcmp(algoritmo, "CLOCK-M") == 0) {
+        while (frame_victima == -1) {
+            // 1. Avanzar puntero (circular)
+            int idx = administrador_memoria->puntero_clock;
+            
+            t_pagina* pagina_candidata = administrador_memoria->tabla_de_frames[idx].pagina_asignada;
+
+            // 2. Chequear (Uso, Modificado)
+            if (pagina_candidata->bit_uso == 0 && pagina_candidata->bit_modificado == 0) {
+                // (0, 0) -> Víctima perfecta
+                frame_victima = idx;
+            } else if (pagina_candidata->bit_uso == 0 && pagina_candidata->bit_modificado == 1) {
+                // (0, 1) -> Candidata, pero hay que escribirla. Seguimos buscando (0,0).
+                // (Guardamos esta como posible víctima si no encontramos una mejor)
+                if (frame_victima == -1) {
+                    frame_victima = idx; // Es una candidata temporal
+                }
+            } else if (pagina_candidata->bit_uso == 1) {
+            
+                pagina_candidata->bit_uso = 0;
+            }
+            
+           
+             administrador_memoria->puntero_clock = (idx + 1) % administrador_memoria->cant_frames_total;
+             
+             
+             if (frame_victima == idx && pagina_candidata->bit_uso == 0 && pagina_candidata->bit_modificado == 1) {
+                 break; 
+             }
+             if (frame_victima != -1 && pagina_candidata->bit_uso == 0 && pagina_candidata->bit_modificado == 0) {
+                 break; 
+             }
+        }
+    } 
+   
+    else if (strcmp(algoritmo, "LRU") == 0) {
+      
+        log_error(logger_worker, "Algoritmo LRU no implementado. Usar CLOCK-M.");
+        frame_victima = 0; // Fallback
+    }
+
+    t_pagina* pagina_victima = administrador_memoria->tabla_de_frames[frame_victima].pagina_asignada;
+
+    if (pagina_victima->bit_modificado) {
+        log_warning(logger_worker, "Query %d: Reemplazo - Víctima (Página %d, Frame %d) está sucia. Flusheando a Storage.", 
+                 query_id, pagina_victima->numero_pagina, frame_victima);
+        
+        escribir_pagina_en_storage(
+            pagina_victima->tabla_asociada->file_tag, 
+            pagina_victima->numero_pagina, 
+            administrador_memoria->memoria_principal + (frame_victima * administrador_memoria->tam_pagina),
+            query_id
+        );
+    }
+    
+
+    log_info(logger_worker, "Query %d: Se libera el Marco: %d perteneciente al File: %s Tag: ...", 
+             query_id, frame_victima, pagina_victima->tabla_asociada->file_tag);
+
+    pagina_victima->bit_presencia = 0;
+    pagina_victima->bit_modificado = 0;
+    pagina_victima->bit_uso = 0;
+    
+    administrador_memoria->tabla_de_frames[frame_victima].esta_libre = true;
+    
+    return frame_victima;
+}
+
+
+void* leer_pagina_de_storage(char* file_tag, int nro_pagina, int query_id) {
+    
+    op_code op = OP_STORAGE_PEDIR_BLOQUE;
+    send(fd_storage, &op, sizeof(op_code), 0);
+    send(fd_storage, &query_id, sizeof(int), 0);
+    send(fd_storage, &nro_pagina, sizeof(int), 0);
+
+    int len = strlen(file_tag) + 1;
+    send(fd_storage, &len, sizeof(int), 0);
+    send(fd_storage, file_tag, len, 0);
+
+    
+    void* datos = malloc(block_size);
+    recv(fd_storage, datos, block_size, MSG_WAITALL);
+    
+    return datos;
+}
+
+void escribir_pagina_en_storage(char* file_tag, int nro_pagina, void* datos, int query_id) {
+  
+    op_code op = OP_STORAGE_ENVIAR_BLOQUE;
+    send(fd_storage, &op, sizeof(op_code), 0);
+    send(fd_storage, &query_id, sizeof(int), 0);
+    send(fd_storage, &nro_pagina, sizeof(int), 0);
+    
+    int len = strlen(file_tag) + 1;
+    send(fd_storage, &len, sizeof(int), 0);
+    send(fd_storage, file_tag, len, 0);
+    
+    send(fd_storage, datos, block_size, 0); 
+    
+}
+
+void memoria_flush_file(char* file_tag, int query_id) {
+    t_tabla_de_paginas* tabla = buscar_tabla_de_paginas(administrador_memoria, file_tag);
+    if (tabla == NULL) return; 
+
+    log_info(logger_worker, "Query %d: FLUSH de %s", query_id, file_tag);
+
+    for(int j = 0; j < list_size(tabla->paginas); j++) {
+        t_pagina* pagina = list_get(tabla->paginas, j);
+        
+        if(pagina->bit_presencia && pagina->bit_modificado) {
+            log_warning(logger_worker, "Query %d: Flusheando página %d de %s (Frame %d)", 
+                     query_id, pagina->numero_pagina, tabla->file_tag, pagina->frame_donde_esta);
+            
+            void* puntero_a_datos = administrador_memoria->memoria_principal + (pagina->frame_donde_esta * administrador_memoria->tam_pagina);
+            escribir_pagina_en_storage(tabla->file_tag, pagina->numero_pagina, puntero_a_datos, query_id);
+            
+            pagina->bit_modificado = false;
+        }
+    }
+}
+
+void memoria_invalidar_tabla(char* file_tag, int query_id) {
+    t_tabla_de_paginas* tabla = buscar_tabla_de_paginas(administrador_memoria, file_tag);
+    if (tabla == NULL) return;
+
+    log_info(logger_worker, "Query %d: Invalidando páginas en memoria de %s (por DELETE)", query_id, file_tag);
+
+    for(int j = 0; j < list_size(tabla->paginas); j++) {
+        t_pagina* pagina = list_get(tabla->paginas, j);
+        
+        if(pagina->bit_presencia) {
+            int frame = pagina->frame_donde_esta;
+            
+            administrador_memoria->tabla_de_frames[frame].esta_libre = true;
+            administrador_memoria->tabla_de_frames[frame].pagina_asignada = NULL;
+            
+            pagina->bit_presencia = 0;
+            pagina->bit_modificado = 0;
+            pagina->bit_uso = 0;
+            pagina->frame_donde_esta = -1;
+        }
+    }
+    
 }
