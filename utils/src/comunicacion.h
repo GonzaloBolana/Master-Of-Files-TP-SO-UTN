@@ -47,7 +47,6 @@ op_code recibir_operacion(int);
 
 
 //SERIALIZACION.
-
 t_list* recibir_instrucciones(int socket_cliente);
 void agregar_instruccion_a_paquete(t_paquete* paquete, t_instruccion* instruccion);
 

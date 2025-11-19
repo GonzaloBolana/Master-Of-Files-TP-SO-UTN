@@ -19,6 +19,15 @@ int block_size;
 bool hay_mensaje_en_socket(int socket_fd);
 void memoria_flush_all(int query_id);
 
+void memoria_escribir_bytes(char* file_tag, int dir_logica, int tamanio, void* contenido, int query_id);
+void* memoria_leer_bytes(char* file_tag, int dir_logica, int tamanio, int query_id);
+void memoria_flush_file(char* file_tag, int query_id);
+void memoria_invalidar_tabla(char* file_tag, int query_id);
+void memoria_flush_all(int query_id); // Ya estaba declarada abajo, pero mejor ponela acá
+void* leer_pagina_de_storage(char* file_tag, int nro_pagina, int query_id);
+void escribir_pagina_en_storage(char* file_tag, int nro_pagina, void* datos, int query_id);
+int ejecutar_algoritmo_reemplazo(int query_id);
+
 t_memoria_worker* inicializar_memoria(int tam_total, int tam_pag);
 void ejecutar_instrucciones(t_list* instrucciones, int socket_master, int query_id, int pc_inicial);
 
@@ -60,7 +69,7 @@ int main(int argc, char* argv[])
     int tipo = 1;
     send(fd_master, &tipo, sizeof(int), 0);
 
-    int id_worker = config_get_int_value(config_worker, "ID_WORKER");
+    int id_worker = config_get_int_value(config_worker, "ID_WORKER"); //SEGMENTATION FAULT DE CONFIG EN COMMONS
     send(fd_master, &id_worker, sizeof(int), 0);
 
     while (1) {
@@ -257,7 +266,6 @@ void ejecutar_instrucciones(t_list* instrucciones, int socket_master, int query_
 
         else if (strcmp(inst, "TAG") == 0)
         {
-            [cite_start]// Esta instrucción envía DOS file:tags al Storage [cite: 208-211]
             char* filetag_origen = strtok(NULL, " ");
             char* filetag_destino = strtok(NULL, " ");
 
@@ -469,16 +477,11 @@ void memoria_flush_all(int query_id) {
 // ==================================================================
 //               LÓGICA DE MEMORIA VIRTUAL
 // ==================================================================
-// (Declaraciones de funciones que se llaman entre sí)
+
 t_pagina* obtener_pte_y_manejar_page_fault(char* file_tag_str, int numero_pagina, int query_id);
 void atender_page_fault(t_pagina* pagina_pte, char* file_tag_str, int query_id);
 int ejecutar_algoritmo_reemplazo(int query_id);
 
-/**
- * @FUNCTION: memoria_leer_bytes
- * @DESC: Lee 'tamanio' bytes desde una dirección lógica.
- * Maneja accesos que cruzan páginas.
- */
 void* memoria_leer_bytes(char* file_tag, int dir_logica, int tamanio, int query_id) {
     void* buffer = malloc(tamanio);
     int bytes_leidos = 0;
@@ -511,11 +514,6 @@ void* memoria_leer_bytes(char* file_tag, int dir_logica, int tamanio, int query_
     return buffer;
 }
 
-/**
- * @FUNCTION: memoria_escribir_bytes
- * @DESC: Escribe 'tamanio' bytes en una dirección lógica.
- * Maneja accesos que cruzan páginas.
- */
 void memoria_escribir_bytes(char* file_tag, int dir_logica, int tamanio, void* contenido, int query_id) {
     int bytes_escritos = 0;
     int tam_pag = administrador_memoria->tam_pagina;
@@ -553,10 +551,6 @@ void memoria_escribir_bytes(char* file_tag, int dir_logica, int tamanio, void* c
 //               MANEJO DE PAGE FAULT Y REEMPLAZO
 // ==================================================================
 
-/**
- * @FUNCTION: obtener_pte_y_manejar_page_fault
- * @DESC: Es el corazón de la memoria virtual.
- */
 t_pagina* obtener_pte_y_manejar_page_fault(char* file_tag_str, int numero_pagina, int query_id) {
     // 1. Buscar la tabla de páginas para 'file_tag_str'
     t_tabla_de_paginas* tabla = buscar_tabla_de_paginas(administrador_memoria, file_tag_str);

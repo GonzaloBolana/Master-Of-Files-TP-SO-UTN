@@ -1,20 +1,14 @@
-// storage/src/storage.c
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <unistd.h>
-
-#include "../../utils/src/comunicacion.h" 
-#include "storage_fs.h"
-#include <commons/config.h>
-#include <commons/log.h>
+#include "storage.h"
 
 t_log* logger_storage;
 t_config* config_storage;
+t_bitarray* g_bitmap = NULL;
 char* punto_montaje;
 int block_size;
+pthread_mutex_t mutex_bitmap;
 
 static int server_fd = -1;
+
 
 void procesar_operacion_worker(int fd_worker);
 
@@ -36,7 +30,8 @@ int main(int argc, char* argv[])
         log_error(logger_storage, "Config incompleta: PUNTO_MONTAJE/BLOCK_SIZE/PUERTO_ESCUCHA obligatorios");
         return EXIT_FAILURE;
     }
-
+    
+    pthread_mutex_init(&mutex_bitmap, NULL);
     storage_fs_init(punto_montaje, block_size, logger_storage);
 
     server_fd = iniciar_servidor(puerto, logger_storage);
@@ -75,6 +70,206 @@ int main(int argc, char* argv[])
     return 0;
 }
 
+char* recibir_cadena_del_worker(int socket_fd) {
+    int size;
+    if (recv(socket_fd, &size, sizeof(int), MSG_WAITALL) <= 0) return NULL;
+    
+    // Validación básica
+    if (size < 0 || size > 1024) return NULL; 
+
+    char* buffer = malloc(size + 1);
+    if (recv(socket_fd, buffer, size, MSG_WAITALL) <= 0) {
+        free(buffer);
+        return NULL;
+    }
+    buffer[size] = '\0'; // Asegurar terminador de string
+    return buffer;
+}
+
+void procesar_operacion_worker(int fd_worker)
+{
+    while (1) {
+        // 1. Recibir SOLO el OpCode primero
+        op_code op = recibir_operacion(fd_worker);
+        if (op == -1) {
+            return; // Worker desconectado
+        }
+
+        // ¡OJO! NO leemos query_id acá, porque CREATE/TRUNCATE no lo mandan al inicio.
+        // Lo leemos solo dentro de los cases que sí lo mandan (como PEDIR_BLOQUE).
+
+        switch (op) {
+            case OP_CREATE: {
+                // Worker manda: [LFN][FILE] [LT][TAG]
+                char* file = recibir_cadena_del_worker(fd_worker);
+                char* tag = recibir_cadena_del_worker(fd_worker);
+                
+                if (file && tag) {
+                    log_info(logger_storage, "Operación: CREATE %s:%s", file, tag);
+                    crear_file_tag(file, tag);
+                    
+                    int resp = RESP_OK; 
+                    send(fd_worker, &resp, sizeof(int), 0);
+                } else {
+                    log_error(logger_storage, "Error recibiendo datos de CREATE");
+                }
+                if(file) free(file); 
+                if(tag) free(tag);
+                break;
+            }
+
+            case OP_TRUNCATE: {
+                // Worker manda: [LFN][FILE] [LT][TAG] [SIZE_T]
+                char* file = recibir_cadena_del_worker(fd_worker);
+                char* tag = recibir_cadena_del_worker(fd_worker);
+                
+                size_t nuevo_tam = 0;
+                recv(fd_worker, &nuevo_tam, sizeof(size_t), MSG_WAITALL);
+
+                if (file && tag) {
+                    log_info(logger_storage, "Operación: TRUNCATE %s:%s -> %ld bytes", file, tag, nuevo_tam);
+                    truncar_file_tag(file, tag, nuevo_tam, 0); // 0 porque no tenemos query_id
+                    
+                    int resp = RESP_OK;
+                    send(fd_worker, &resp, sizeof(int), 0);
+                }
+                if(file) free(file); 
+                if(tag) free(tag);
+                break;
+            }
+
+            case OP_TAG: {
+                // Worker manda: [LFN][FILE_O] [LT][TAG_O] [LFN][FILE_D] [LT][TAG_D]
+                char* f_orig = recibir_cadena_del_worker(fd_worker);
+                char* t_orig = recibir_cadena_del_worker(fd_worker);
+                char* f_dest = recibir_cadena_del_worker(fd_worker);
+                char* t_dest = recibir_cadena_del_worker(fd_worker);
+
+                if (f_orig && t_orig && f_dest && t_dest) {
+                    log_info(logger_storage, "Operación: TAG %s:%s -> %s:%s", f_orig, t_orig, f_dest, t_dest);
+                    crear_tag(f_orig, t_orig, t_dest); // Asumiendo que crear_tag maneja el destino correctamente
+                    
+                    int resp = RESP_OK;
+                    send(fd_worker, &resp, sizeof(int), 0);
+                }
+                if(f_orig) free(f_orig); if(t_orig) free(t_orig);
+                if(f_dest) free(f_dest); if(t_dest) free(t_dest);
+                break;
+            }
+
+            case OP_DELETE: {
+                char* file = recibir_cadena_del_worker(fd_worker);
+                char* tag = recibir_cadena_del_worker(fd_worker);
+                
+                if (file && tag) {
+                    log_info(logger_storage, "Operación: DELETE %s:%s", file, tag);
+                    eliminar_tag(file, tag);
+                    
+                    int resp = RESP_OK;
+                    send(fd_worker, &resp, sizeof(int), 0);
+                }
+                if(file) free(file); if(tag) free(tag);
+                break;
+            }
+
+            case OP_COMMIT: {
+                char* file = recibir_cadena_del_worker(fd_worker);
+                char* tag = recibir_cadena_del_worker(fd_worker);
+
+                if (file && tag) {
+                    log_info(logger_storage, "Operación: COMMIT %s:%s", file, tag);
+                    marcar_commit(file, tag);
+                    
+                    int resp = RESP_OK;
+                    send(fd_worker, &resp, sizeof(int), 0);
+                }
+                if(file) free(file); if(tag) free(tag);
+                break;
+            }
+
+            // --- OPERACIONES DE PAGINACIÓN (Estas SÍ mandan Query ID) ---
+
+            case OP_STORAGE_PEDIR_BLOQUE: {
+                // Worker: [QUERY_ID] [NRO_PAG] [LEN_FILE] [FILE]
+                // (Tu worker actual parece enviar "File:Tag" todo junto o separado?
+                //  Revisando tu worker: 'leer_pagina_de_storage' manda:
+                //  OP, QUERY_ID, NRO_PAG, LEN, FILE_TAG)
+                
+                int query_id = 0;
+                int nro_pag = 0;
+                recv(fd_worker, &query_id, sizeof(int), MSG_WAITALL);
+                recv(fd_worker, &nro_pag, sizeof(int), MSG_WAITALL);
+                
+                char* filetag = recibir_cadena_del_worker(fd_worker); // Recibe "File:Tag"
+
+                if (filetag) {
+                    log_info(logger_storage, "##%d - PEDIR BLOQUE %s Pagina: %d", query_id, filetag, nro_pag);
+                    
+                    // Separar File y Tag
+                    char* file = strdup(filetag);
+                    char* tag = strchr(file, ':');
+                    
+                    if(tag) {
+                        *tag = '\0'; tag++; // Separar strings
+                        
+                        void* datos = leer_bloque_logico(file, tag, nro_pag);
+                        if (datos) {
+                            send(fd_worker, datos, block_size, 0); // Enviar bloque
+                            free(datos);
+                        } else {
+                             // Si falla, enviar ceros
+                             void* vacio = calloc(1, block_size);
+                             send(fd_worker, vacio, block_size, 0);
+                             free(vacio);
+                        }
+                    } else {
+                         // Error de formato
+                         void* vacio = calloc(1, block_size);
+                         send(fd_worker, vacio, block_size, 0);
+                         free(vacio);
+                    }
+                    free(file);
+                }
+                if(filetag) free(filetag);
+                break;
+            }
+
+            case OP_STORAGE_ENVIAR_BLOQUE: {
+                int query_id = 0;
+                int nro_pag = 0;
+                recv(fd_worker, &query_id, sizeof(int), MSG_WAITALL);
+                recv(fd_worker, &nro_pag, sizeof(int), MSG_WAITALL);
+                
+                char* filetag = recibir_cadena_del_worker(fd_worker);
+                void* datos = malloc(block_size);
+                recv(fd_worker, datos, block_size, MSG_WAITALL);
+
+                if (filetag) {
+                    log_info(logger_storage, "##%d - ENVIAR BLOQUE %s Pagina: %d", query_id, filetag, nro_pag);
+                    
+                    char* file = strdup(filetag);
+                    char* tag = strchr(file, ':');
+                    
+                    if(tag) {
+                        *tag = '\0'; tag++;
+                        escribir_bloque_logico(file, tag, nro_pag, datos);
+                    }
+                    free(file);
+                }
+                if(filetag) free(filetag);
+                free(datos);
+                break;
+            }
+
+            default:
+                log_warning(logger_storage, "OpCode desconocido: %d", op);
+                // Consumir algo para no loopar infinito si quedó basura?
+                // En realidad, si el protocolo está bien, no deberíamos caer acá.
+                break;
+        }
+    }
+}
+/*
 void procesar_operacion_worker(int fd_worker)
 {
     while (1) {
@@ -92,7 +287,7 @@ void procesar_operacion_worker(int fd_worker)
         }
 
         switch (op) {
-            case OP_STORAGE_CREATE: {
+            case OP_CREATE: {
                 char* filetag = recibir_mensaje(fd_worker, logger_storage);
                 if (!filetag) break;
                 log_info(logger_storage, "##%d - CREATE %s", query_id, filetag);
@@ -109,7 +304,7 @@ void procesar_operacion_worker(int fd_worker)
                 break;
             }
 
-            case OP_STORAGE_TRUNCATE: {
+            case OP_TRUNCATE: {
                 char* filetag = recibir_mensaje(fd_worker, logger_storage);
                 if (!filetag) break;
                 int nuevo_tam = 0;
@@ -123,7 +318,7 @@ void procesar_operacion_worker(int fd_worker)
                 break;
             }
 
-            case OP_STORAGE_TAG: {
+            case OP_TAG: {
                 char* origen = recibir_mensaje(fd_worker, logger_storage);
                 char* destino = recibir_mensaje(fd_worker, logger_storage);
                 if (!origen || !destino) { free(origen); free(destino); break; }
@@ -142,7 +337,7 @@ void procesar_operacion_worker(int fd_worker)
                 break;
             }
 
-            case OP_STORAGE_DELETE: {
+            case OP_DELETE: {
                 char* filetag = recibir_mensaje(fd_worker, logger_storage);
                 if (!filetag) break;
                 log_info(logger_storage, "##%d - DELETE %s", query_id, filetag);
@@ -154,7 +349,7 @@ void procesar_operacion_worker(int fd_worker)
                 break;
             }
 
-            case OP_STORAGE_COMMIT: {
+            case OP_COMMIT: {
                 char* filetag = recibir_mensaje(fd_worker, logger_storage);
                 if (!filetag) break;
                 log_info(logger_storage, "##%d - COMMIT %s", query_id, filetag);
@@ -230,3 +425,4 @@ void procesar_operacion_worker(int fd_worker)
         } 
     } 
 }
+*/

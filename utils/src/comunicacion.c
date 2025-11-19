@@ -188,7 +188,6 @@ int crear_conexion(char *ip, char* puerto, t_log *logger)
 	return socket_cliente;
 }
 
-//serelizar paquete VIEJO
 void* serializar_paquete(t_paquete* paquete, int bytes)
 {
 	void * serializar = malloc(bytes);
@@ -204,7 +203,6 @@ void* serializar_paquete(t_paquete* paquete, int bytes)
 	return serializar;
 }
 
-//Igual que el tp0 OK.
 void enviar_mensaje(char* mensaje, int socket_cliente)
 {
 	t_paquete* paquete = malloc(sizeof(t_paquete));
@@ -267,12 +265,12 @@ void agregar_a_paquete(t_paquete* paquete, void* valor, int tamanio)
     if (!paquete->buffer) { printf("❌ buffer NULL\n"); return; }
     if (!valor) { printf("❌ valor NULL\n"); return; }
 
-    printf("📦 Agregando valor de %d bytes: '%s'\n", tamanio, (char*)valor);
+    printf("Agregando valor de %d bytes: '%s'\n", tamanio, (char*)valor);
 
     paquete->buffer->stream = realloc(paquete->buffer->stream,
                                       paquete->buffer->size + tamanio + sizeof(int));
     if (!paquete->buffer->stream) {
-        printf("❌ Error realloc\n");
+        printf("Error realloc\n");
         return;
     }
 
@@ -313,7 +311,7 @@ void terminar_programa(int conexion, t_log *logger, t_config *config)
 	liberar_conexion(conexion);
 }
 
-//SERIALIZACION Y DESERIALIZACION.
+//Instrucciones a paquetes.
 
 //Aprovechamos agrear_a_paquete pero solo que ahora serializa campos específicos de una instrucción.
 void agregar_instruccion_a_paquete(t_paquete* paquete, t_instruccion* instruccion) {

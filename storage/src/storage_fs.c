@@ -1,35 +1,12 @@
-#define _GNU_SOURCE
-#include "storage_fs.h"
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <unistd.h>
-#include <sys/stat.h>
-#include <sys/types.h>
-#include <fcntl.h>
-#include <dirent.h>
-#include <errno.h>
-#include <limits.h>
-#include <sys/sendfile.h>
-#include <sys/stat.h>
-#include <time.h>
-#include <commons/bitarray.h>
-#include <commons/config.h>
-#include <commons/log.h>
-
-//comprobar variables compartidas en storage.c
-extern t_config* config_storage;
-extern t_log* logger_storage;
-extern char* punto_montaje;
-
-extern int block_size;
-extern t_bitarray* g_bitmap;
+#include "storage.h"
 
 static size_t FS_SIZE = 0;
 static int BLOCKS_COUNT = 0;
 static char bitmap_path[PATH_MAX];
 static char physical_dir[PATH_MAX];
 static char files_dir[PATH_MAX];
+static int send_bytes_to_socket(int sockfd, void* buffer, size_t len);
+static int mkdir_p(const char* path);
 
 
 static int mkdir_p(const char* path) {
@@ -92,6 +69,7 @@ int send_block_size_on_handshake(int cliente_fd) {
     log_info(logger_storage, "Enviado BLOCK_SIZE=%d al cliente", block_size);
     return 0;
 }
+
 void mkdir_recursive(const char *path) {
     char tmp[PATH_MAX];
     char *p = NULL;
@@ -111,6 +89,7 @@ void mkdir_recursive(const char *path) {
     }
     mkdir(tmp, 0777);
 }
+
 int crear_file_tag(const char* nombre_file, const char* tag) {
     char path_file[PATH_MAX];
     char path_tag[PATH_MAX];
@@ -212,3 +191,33 @@ int truncar_file_tag(const char* nombre_file, const char* tag, size_t new_size_b
     return 0;
 }
 
+void storage_fs_init(char* punto_montaje, int block_size, t_log* logger) {
+    // Aquí iría la lógica de inicialización del FS (superbloque, bitmaps, etc.)
+    log_info(logger, "Inicializando FS en %s con bloque de %d bytes", punto_montaje, block_size);
+}
+
+void crear_tag(char* file_origen, char* tag_origen, char* tag_dest) {
+    // Implementar lógica de TAG
+    log_warning(logger_storage, "Funcionalidad crear_tag no implementada aún");
+}
+
+void eliminar_tag(char* nombre_file, char* tag) {
+    // Implementar lógica de DELETE
+    log_warning(logger_storage, "Funcionalidad eliminar_tag no implementada aún");
+}
+
+void marcar_commit(char* nombre_file, char* tag) {
+    // Implementar lógica de COMMIT
+    log_warning(logger_storage, "Funcionalidad marcar_commit no implementada aún");
+}
+
+void* leer_bloque_logico(char* nombre_file, char* tag, int nro_pag) {
+    // Implementar lógica de LEER BLOQUE
+    log_warning(logger_storage, "Funcionalidad leer_bloque_logico no implementada aún");
+    return NULL;
+}
+
+void escribir_bloque_logico(char* nombre_file, char* tag, int nro_pag, void* datos) {
+    // Implementar lógica de ESCRIBIR BLOQUE
+    log_warning(logger_storage, "Funcionalidad escribir_bloque_logico no implementada aún");
+}

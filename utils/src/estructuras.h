@@ -4,7 +4,6 @@
 #include<commons/collections/list.h>
 
 //Codigos de operación.
-
 typedef struct {
     char* comando;     // Ej: "WRITE", "CREATE", "DELETE"
     char* tabla;       // Ej: "MATERIAS:BASE"
@@ -13,7 +12,6 @@ typedef struct {
 } t_instruccion;
 
 typedef enum
-
 {
     // --- Generales ---
     MENSAJE,                // Para enviar strings simples (ej: "FINALIZADA:OK")
@@ -26,7 +24,7 @@ typedef enum
     // --- Del Worker al Master ---
     WORKER_DATO_LECTURA,    // El Worker devuelve el resultado de un READ
     WORKER_FIN_OK,          // El Worker avisa que la query terminó exitosamente
-    WORKER_DESALOJADO_PC    // El Worker avisa que fue desalojado y devuelve su PC
+    WORKER_DESALOJADO_PC,    // El Worker avisa que fue desalojado y devuelve su PC
     
     OP_CREATE,
     OP_TRUNCATE,
@@ -37,10 +35,9 @@ typedef enum
     // Para Paginación (Worker <-> Storage)
     OP_STORAGE_PEDIR_BLOQUE,   // Worker le pide un bloque al Storage (Page Fault)
     OP_STORAGE_ENVIAR_BLOQUE,  // Worker le manda un bloque al Storage (Página sucia)
-
     // --- Del Storage al Worker (Respuestas) ---
     RESP_OK,
-    RESP_ERROR
+    RESP_ERROR,
 
 
 } op_code;
@@ -90,6 +87,12 @@ typedef struct
 
 // ESTRUCTURAS PARA LA MEMORIA VIRTUAL DEL WORKER
 
+// La tabla de un archivo (ej: "FILE:BASE")  
+typedef struct {
+    char* file_tag;        // "FILE:BASE", "FILE:DATOS", etc.
+    t_list* paginas;       // Es una lista que contiene t_pagina*
+} t_tabla_de_paginas;
+
 // Esta es una página virtual (la entrada en la "libreta de direcciones")
 typedef struct {
     int numero_pagina;     // El ID de esta página (0, 1, 2, ...).
@@ -102,20 +105,15 @@ typedef struct {
     // --- MAPEO FÍSICO ---
     int frame_donde_esta;  // ¿En qué N° de marco (de 0 a cantidad_total_de_marcos-1) está?
                            // (-1 si bit_presencia es false).
+    t_tabla_de_paginas* tabla_asociada; // Puntero a la tabla dueña (para saber el file_tag)
 } t_pagina;
 
-
-// La tabla de un archivo (ej: "FILE:BASE")  
-typedef struct {
-    char* file_tag;        // "FILE:BASE", "FILE:DATOS", etc.
-    t_list* paginas;       // Es una lista que contiene t_pagina*
-} t_tabla_de_paginas;
 
 typedef struct {
     bool esta_libre;
     // Punteros para saber quién lo ocupa (vital para el reemplazo)
     t_tabla_de_paginas* tabla_dueña; 
-    t_pagina* pagina_dueña; 
+    t_pagina* pagina_asignada;
 } t_frame_info;
 
 
