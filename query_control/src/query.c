@@ -57,7 +57,7 @@ int main(int argc, char* argv[])
 
 	//Iniciando logger
 	logger_query = iniciar_logger("Query.log", "QUERY-LOG", 1, LOG_LEVEL_INFO);
-	config_query = iniciar_config("archivo_config");
+	config_query = iniciar_config("query.config");
 
     char* ip_master = config_get_string_value(config_query, "IP_MASTER");
     char* puerto_master = config_get_string_value(config_query, "PUERTO_MASTER");
@@ -79,8 +79,6 @@ int main(int argc, char* argv[])
 	int tipo = 2;
     send(conexion_master, &tipo, sizeof(int), 0);
 
-	//Enviar path al query VIEJO
-	// send(conexion_master, archivo_query, 256, 0);
 	t_list* instrucciones = leer_instrucciones_query(archivo_query);
     if (instrucciones == NULL || list_size(instrucciones) == 0) {
         log_error(logger_query, "No se pudieron leer instrucciones del archivo %s", archivo_query);
@@ -89,8 +87,7 @@ int main(int argc, char* argv[])
     }
 
     log_info(logger_query, "Archivo .qry leído correctamente (%d instrucciones)", list_size(instrucciones));
-	send(conexion_master, &prioridad, sizeof(int), 0);
-
+	
 	
 	printf("[query.c] Offset de buffer: %zu\n", offsetof(t_paquete, buffer));
 	// Ahora enviamos las instrucciones en un paquete QUERY_INSTRUCCION
@@ -107,6 +104,8 @@ int main(int argc, char* argv[])
 	
 	enviar_paquete(paquete, conexion_master);
     eliminar_paquete(paquete);
+
+	send(conexion_master, &prioridad, sizeof(int), 0);
 	
 	log_info(logger_query, "## Solicitud de envio de Query: %d, prioridad: %d", list_size(instrucciones), prioridad);
 

@@ -24,8 +24,6 @@ sem_t sem_queries_ready;
 sem_t sem_workers_libres;
 t_list* cola_ready; // En plani.h esta definida como extern query_t* cola_ready[100], esta repitiendo variable
 
-#include <time.h>
-#define WORKER_BLOCK_TIME 5 // segundos
 
 int main()
 {
@@ -41,7 +39,7 @@ int main()
     log_error(logger_master, "No se pudo leer ALGORITMO_PLANIFICACION del config.");
     exit(EXIT_FAILURE);
 }
-    char* tiempo_aging = config_get_string_value(config_master, "TIEMPO_AGING");
+    tiempo_aging = config_get_int_value(config_master, "TIEMPO_AGING");
    
     int server_master = iniciar_servidor(puerto_escucha, logger_master);
     if(server_master != -1)
@@ -142,16 +140,14 @@ void worker_conexion(int cliente_fd){
 
 void query_conexion(int cliente_fd){
 
-    int prioridad;
+    op_code codigo = recibir_operacion(cliente_fd);
 
-  
-    if (recv(cliente_fd, &prioridad, sizeof(int), MSG_WAITALL) <= 0) {
-        log_error(logger_master, "No se pudo recibir la prioridad de la Query.");
+    if (codigo <= 0) {
+        log_error(logger_master, "Cliente desconectado o error de socket.");
         close(cliente_fd);
         return;
     }
-
-    op_code codigo = recibir_operacion(cliente_fd);
+    
     if (codigo != QUERY_INSTRUCCION) {
         log_error(logger_master, "Se esperaba un paquete de instrucciones de Query, pero se recibió el código: %d", codigo);
         close(cliente_fd);
@@ -159,12 +155,20 @@ void query_conexion(int cliente_fd){
     }
 
     t_list* instrucciones = recibir_paquete(cliente_fd);
+
     if (instrucciones == NULL || list_is_empty(instrucciones)) {
         log_error(logger_master, "El paquete de instrucciones de la Query está vacío o es inválido.");
         close(cliente_fd);
         return;
     }
 
+    int prioridad;
+
+    if (recv(cliente_fd, &prioridad, sizeof(int), MSG_WAITALL) <= 0) {
+        log_error(logger_master, "No se pudo recibir la prioridad de la Query.");
+        close(cliente_fd);
+        return;
+    }
 
     int query_id = query_id_global++;
 

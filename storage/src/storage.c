@@ -9,7 +9,7 @@ pthread_mutex_t mutex_bitmap;
 
 static int server_fd = -1;
 
-
+void* atender_cliente_hilo(void* socket_ptr);
 void procesar_operacion_worker(int fd_worker);
 
 int main(int argc, char* argv[])
@@ -56,10 +56,20 @@ int main(int argc, char* argv[])
         }
 
         log_info(logger_storage, "Worker conectado (fd=%d). Se envió BLOCK_SIZE=%d", fd_worker, block_size);
+        
+        pthread_t thread_id;
+        int* fd_ptr = malloc(sizeof(int)); // Memoria dinámica para pasar el FD
+        *fd_ptr = fd_worker;
 
-        procesar_operacion_worker(fd_worker);
+        if (pthread_create(&thread_id, NULL, atender_cliente_hilo, fd_ptr) != 0) {
+            log_error(logger_storage, "Error al crear hilo para worker");
+            free(fd_ptr);
+            close(fd_worker);
+            continue;
+        }
+        //procesar_operacion_worker(fd_worker);
 
-        close(fd_worker);
+        //close(fd_worker);
         log_info(logger_storage, "Worker desconectado (fd=%d).", fd_worker);
     }
 
@@ -268,6 +278,19 @@ void procesar_operacion_worker(int fd_worker)
                 break;
         }
     }
+}
+
+void* atender_cliente_hilo(void* socket_ptr) {
+    int fd_worker = *(int*)socket_ptr;
+    free(socket_ptr); // Liberamos la memoria del puntero
+
+    // Llamamos a tu lógica de siempre
+    procesar_operacion_worker(fd_worker);
+
+    // Cuando termina el while(1) de procesar, cerramos y salimos
+    close(fd_worker);
+    log_info(logger_storage, "Worker desconectado (fd=%d).", fd_worker);
+    return NULL;
 }
 /*
 void procesar_operacion_worker(int fd_worker)

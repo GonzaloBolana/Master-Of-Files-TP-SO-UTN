@@ -33,8 +33,17 @@ void ejecutar_instrucciones(t_list* instrucciones, int socket_master, int query_
 
 int main(int argc, char* argv[])
 {
+    if (argc < 3) {
+        printf("Error: Faltan argumentos. Uso: ./worker [config_path] [worker_id]\n");
+        return EXIT_FAILURE;
+    }
+
+    char* config_path = argv[1];
+    int id_worker = atoi(argv[2]);
+
     logger_worker = iniciar_logger("Worker.log", "WORKER", 1, LOG_LEVEL_INFO);
     config_worker = iniciar_config("worker.config");
+    log_info(logger_worker, "Iniciando Worker con ID: %d", id_worker);
 
     char* ip_master   = config_get_string_value(config_worker, "IP_MASTER");
     char* port_master = config_get_string_value(config_worker, "PUERTO_MASTER");
@@ -69,7 +78,7 @@ int main(int argc, char* argv[])
     int tipo = 1;
     send(fd_master, &tipo, sizeof(int), 0);
 
-    int id_worker = config_get_int_value(config_worker, "ID_WORKER"); //SEGMENTATION FAULT DE CONFIG EN COMMONS
+    //int id_worker = config_get_int_value(config_worker, "ID_WORKER"); //SEGMENTATION FAULT DE CONFIG EN COMMONS
     send(fd_master, &id_worker, sizeof(int), 0);
 
     while (1) {

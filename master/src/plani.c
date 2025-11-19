@@ -1,10 +1,7 @@
 #include <../../utils/src/comunicacion.h>
 #include <commons/config.h>
 extern t_config* config_master;
-/*
-ESTADOS:READY->EXE->EXIT/TERMINADO
-ALGORITMOS:FIFO & SJF con desalojo, prioridad y aging (NO HRRN)
-*/
+
 #include <stdio.h>
 #include <commons/collections/list.h>
 #include <stdlib.h>
@@ -22,6 +19,7 @@ ALGORITMOS:FIFO & SJF con desalojo, prioridad y aging (NO HRRN)
 #define PUERTO_WORKER 9002
 #define WORKER_BLOCK_TIME 5
 pthread_mutex_t mutex_id = PTHREAD_MUTEX_INITIALIZER;
+int tiempo_aging = 0;
 
 
 void agregar_a_ready(query_t* q) {
@@ -158,8 +156,11 @@ void* planificador_fifo(void* _) {
 // --- PRIORIDADES CON DESALOJO Y AGING ---
 // Aging: reduce la prioridad (mejora) de las queries en READY cada intervalo
 void* aging_thread(void* _) {
-    int tiempo_aging = config_get_int_value(config_master, "TIEMPO_AGING");
-    if (tiempo_aging <= 0) return NULL;
+   
+    if (tiempo_aging <= 0) {
+        log_warning(logger_master, "Tiempo de AGING es 0 o menor. Hilo terminado.");
+        return NULL;
+    }
     while (1) {
         usleep(tiempo_aging * 1000);
         pthread_mutex_lock(&mutex_cola);

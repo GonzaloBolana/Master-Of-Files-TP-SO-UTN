@@ -20,6 +20,7 @@
 #include <stddef.h>
 #include <commons/bitarray.h>
 #include <sys/mman.h>
+#include <pthread.h>
 
 #include <../src/comunicacion.h>
 #include <../src/estructuras.h>

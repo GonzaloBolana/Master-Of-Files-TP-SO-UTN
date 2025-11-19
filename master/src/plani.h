@@ -62,6 +62,7 @@ extern t_list* cola_ready;
  
 extern bool worker_libre;
 extern int next_query_id;
+extern int tiempo_aging;
 
 void* forward_worker_to_query(void* arg); 
 void* planificador_fifo(void* _);
