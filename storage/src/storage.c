@@ -14,8 +14,9 @@ void procesar_operacion_worker(int fd_worker);
 
 int main(int argc, char* argv[])
 {
+    char* archivo_config = argv[1];
     logger_storage = iniciar_logger("Storage.log", "STORAGE", 1, LOG_LEVEL_INFO);
-    config_storage = iniciar_config("storage.config");
+    config_storage = iniciar_config(archivo_config);
 
     if (!config_storage) {
         log_error(logger_storage, "No se pudo abrir storage.config");

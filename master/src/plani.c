@@ -15,9 +15,7 @@ extern t_config* config_master;
 #include <plani.h>
 
 
-#define IP_WORKER "127.0.0.1"
-#define PUERTO_WORKER 9002
-#define WORKER_BLOCK_TIME 5
+extern int workers_count;
 pthread_mutex_t mutex_id = PTHREAD_MUTEX_INITIALIZER;
 int tiempo_aging = 0;
 
@@ -50,38 +48,93 @@ int asignar_id() {
     return id;
 }
 
-//Comunicación con Worker
-
-int conectar_con_worker() {
-    int socket_worker;
-    struct sockaddr_in dir_worker;
-
-    socket_worker = socket(AF_INET, SOCK_STREAM, 0);
-    if (socket_worker == -1) {
-        perror("Error al crear socket del Worker");
-        return -1;
-    }
-
-    dir_worker.sin_family = AF_INET;
-    dir_worker.sin_port = htons(PUERTO_WORKER);
-    inet_pton(AF_INET, IP_WORKER, &dir_worker.sin_addr);
-
-    if (connect(socket_worker, (struct sockaddr*)&dir_worker, sizeof(dir_worker)) < 0) {
-        perror("Error al conectar con Worker");
-        close(socket_worker);
-        return -1;
-    }
-
-    return socket_worker;
-}
-
-
 
 // Busca un worker libre y despacha la query. Como los planificadores ya identifican si hay un worker libre, no necesitamos retornar un bool.
 void despachar_query_a_worker(query_t* q) {
-    int idx_worker = -1;
-    int worker_fd = -1;
     pthread_mutex_lock(&mutex_workers);
+
+    int idx_worker = -1;
+
+    // Bucle para encontrar un worker libre y VIVO
+    for (int i = 0; i < MAX_WORKERS; i++) {
+        if (workers[i].fd != -1 && !workers[i].ocupado) {
+            
+            // Encontré uno libre. Preparamos el paquete.
+            t_paquete* paquete_para_worker = crear_paquete(QUERY_INSTRUCCION);
+            for (int j = 0; j < list_size(q->instrucciones); j++) {
+                char* instruccion = list_get(q->instrucciones, j);
+                agregar_a_paquete(paquete_para_worker, instruccion, strlen(instruccion) + 1);
+            }
+
+            // --- ACÁ ESTÁ EL CAMBIO CLAVE ---
+            // Intentamos enviar. Si devuelve -1, el worker está muerto.
+            if (enviar_paquete(paquete_para_worker, workers[i].fd) == -1) {
+                log_error(logger_master, "## Detección de error: Worker %d desconectado al intentar despachar.", workers[i].worker_id);
+                
+                // Limpiamos al worker muerto
+                close(workers[i].fd);
+                workers[i].fd = -1;
+                workers[i].worker_id = -1;
+                workers[i].ocupado = false;
+                workers_count--; 
+                
+                eliminar_paquete(paquete_para_worker);
+                
+                continue; 
+            }
+            
+            eliminar_paquete(paquete_para_worker);
+
+            // Mandamos el resto de los datos
+            send(workers[i].fd, &(q->prioridad), sizeof(int), 0);
+            send(workers[i].fd, &(q->id), sizeof(int), 0);
+            send(workers[i].fd, &(q->pc), sizeof(int), 0);
+
+            // Asignamos lógicamente
+            idx_worker = i;
+            workers[i].ocupado = true;
+            workers[i].query_asignada = q;
+
+            log_info(logger_master, "[PLANIFICADOR] Despachando Query %d a Worker %d (FD: %d)", q->id, workers[i].worker_id, workers[i].fd);
+            
+            // LOG OBLIGATORIO
+            log_info(logger_master, "## Se envía la Query %d (%d) al Worker %d", q->id, q->prioridad, workers[i].worker_id);
+
+            // Lanzamos el hilo que espera al worker
+            struct forward_args* args = malloc(sizeof(struct forward_args));
+            args->fd_worker = workers[i].fd;
+            args->fd_query = q->socket_query_ctrl;
+            args->id_worker = workers[i].worker_id;
+            args->id_query = q->id;
+            args->idx_worker = i;
+            args->query = q;
+
+            pthread_t thread;
+            pthread_create(&thread, NULL, forward_worker_to_query, args);
+            pthread_detach(thread);
+            q->estado = EXEC;
+
+            break;
+        }
+    }
+
+    if (idx_worker == -1) {
+        // Si salimos del for y idx_worker sigue siendo -1, fallaron todos los libres.
+        log_warning(logger_master, "No se pudo despachar Query %d (Todos los workers libres fallaron). Volviendo a READY.", q->id);
+        
+        // Devolvemos la query al principio de READY para no perder su turno
+        pthread_mutex_lock(&mutex_cola);
+        list_add_in_index(cola_ready, 0, q);
+        pthread_mutex_unlock(&mutex_cola);
+        sem_post(&sem_queries_ready);
+    }
+
+    pthread_mutex_unlock(&mutex_workers);
+}
+/*
+void despachar_query_a_worker(query_t* q) {
+    pthread_mutex_lock(&mutex_workers);
+    int idx_worker = -1;
     
     //Ahora podemos ENCUENTRAR, OCUPAR y ASIGNAR
     for (int i = 0; i < MAX_WORKERS; i++) {
@@ -131,7 +184,7 @@ void despachar_query_a_worker(query_t* q) {
     pthread_detach(thread);
     q->estado = EXEC;
 }
-
+*/
 //FIFO
 
 void* planificador_fifo(void* _) {
@@ -305,6 +358,7 @@ void desalojar_worker(int idx_victima) {
     int fd_victima = workers[idx_victima].fd;
     int worker_id = workers[idx_victima].worker_id;
     int query_id = workers[idx_victima].query_asignada->id;
+    int query_prio = workers[idx_victima].query_asignada->prioridad;
     
     // IMPORTANTE: Marcamos al worker como "lógicamente ocupado" 
     // pero "sin query". El 'forward_worker_to_query' lo liberará.
@@ -312,12 +366,11 @@ void desalojar_worker(int idx_victima) {
     
     pthread_mutex_unlock(&mutex_workers);
 
-    log_info(logger_master, "## Se desaloja la Query %d (<PRIORIDAD>) del Worker %d - Motivo: PRIORIDAD", 
-             query_id, worker_id);
+    log_info(logger_master, "## Se desaloja la Query %d (%d) del Worker %d - Motivo: PRIORIDAD", query_id, query_prio, worker_id);
     
     // Enviamos el OP_CODE de desalojo
     // (Asumimos op_code 6 = MASTER_DESALOJAR)
-    op_code op = (op_code)6; 
+    op_code op = MASTER_DESALOJAR; 
     send(fd_victima, &op, sizeof(op_code), 0);
 }
 //Al main de master

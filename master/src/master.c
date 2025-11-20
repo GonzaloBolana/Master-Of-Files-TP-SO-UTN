@@ -1,6 +1,7 @@
 #include <../../utils/src/comunicacion.h>
 #include <pthread.h>
 #include <semaphore.h>
+#include <signal.h>
 #include <plani.h>
 
 
@@ -25,13 +26,17 @@ sem_t sem_workers_libres;
 t_list* cola_ready; // En plani.h esta definida como extern query_t* cola_ready[100], esta repitiendo variable
 
 
-int main()
+int main(int argc, char* argv[])
 {
+
+    char* archivo_config = argv[1]; 
+
+    signal(SIGPIPE, SIG_IGN);
     // inicializar tabla workers
     for (int i = 0; i < MAX_WORKERS; i++) { workers[i].fd = -1; workers[i].worker_id = -1; workers[i].ocupado = false; }
     logger_master = iniciar_logger("Master.log", "MASTER-LOG", 1, LOG_LEVEL_INFO);
     log_info(logger_master, "MASTER-LOG Inicializado");
-    config_master = iniciar_config("cliente-master.config");
+    config_master = iniciar_config(archivo_config);
 
     char* puerto_escucha = config_get_string_value(config_master, "PUERTO_ESCUCHA");
     char* algoritmo_planificacion = config_get_string_value(config_master, "ALGORITMO_PLANIFICACION");
@@ -115,6 +120,7 @@ else
 
 }
 
+
 void worker_conexion(int cliente_fd){
     int worker_id;
     if (recv(cliente_fd, &worker_id, sizeof(int), MSG_WAITALL) <= 0) {
@@ -123,19 +129,47 @@ void worker_conexion(int cliente_fd){
         return;
     }
 
-    int pos = -1;
-    for (int i = 0; i < MAX_WORKERS; i++) {
-        if (workers[i].fd == cliente_fd || workers[i].fd == -1) {pos = i; break;}
-    }
+    pthread_mutex_lock(&mutex_workers);
 
+    int pos = -1;
+    bool es_reconeccion = false;
+
+    // 1. Buscar si el Worker YA EXISTE (por ID)
+    for (int i = 0; i < MAX_WORKERS; i++) {
+        if (workers[i].worker_id == worker_id) {
+            pos = i;
+            es_reconeccion = true;
+            break;
+        }
+    }
+    // 2. Si no existe, buscar un slot LIBRE
+    if (pos == -1) {
+        for (int i = 0; i < MAX_WORKERS; i++) {
+            if (workers[i].fd == -1) {
+                pos = i;
+                break;
+            }
+        }
+    }
     if (pos != -1) {
         workers[pos].fd = cliente_fd;
         workers[pos].worker_id = worker_id;
         workers[pos].ocupado = false;
-        workers_count++;
-        log_info(logger_master, "## Se conecta el Worker %d - Cantidad total de Workers: %d", worker_id, workers_count);
+        
+        if (!es_reconeccion) {
+            workers_count++; // Solo sumamos si es NUEVO
+            log_info(logger_master, "## Se conecta el Worker %d - Cantidad total de Workers: %d", worker_id, workers_count);
+        } else {
+            log_info(logger_master, "## Worker %d reconectado - Total: %d", worker_id, workers_count);
+        }
+
         sem_post(&sem_workers_libres);
+    } else {
+        log_error(logger_master, "Rechazado Worker %d: Tabla llena.", worker_id);
+        close(cliente_fd);
     }
+
+    pthread_mutex_unlock(&mutex_workers);
 }
 
 void query_conexion(int cliente_fd){
@@ -192,8 +226,7 @@ void query_conexion(int cliente_fd){
     nueva_query->estado = READY;
     nueva_query->pc = 0;
 
-    // Encola la query y avisa al planificador
-    // (Asumo que tu función agregar_a_ready() hace el lock y el sem_post)
+
     agregar_a_ready(nueva_query); 
 
     log_info(logger_master, "Query %d encolada en READY.", query_id);
@@ -210,18 +243,35 @@ void* forward_worker_to_query(void* arg) {
     int idx_worker = args->idx_worker;
     query_t* query = args->query;
     bool desalojada = false;
+    bool error_desconexion = false;
 
     while (1) {
     op_code op;
         if (recv(worker_fd, &op, sizeof(op_code), MSG_WAITALL) <= 0) {
-            log_warning(logger_master, "Se perdió la conexión con el Worker %d (Query %d)", worker_id, query_id);
-            break; 
+            pthread_mutex_lock(&mutex_workers);
+
+            // Limpiamos el slot del worker
+            workers[idx_worker].fd = -1;
+            workers[idx_worker].worker_id = -1;
+            workers[idx_worker].ocupado = false;
+            workers_count--;
+
+            log_info(logger_master, "## Se desconecta el Worker %d - Se finaliza la Query %d - Cantidad total de Workers: %d", 
+                     worker_id, query_id, workers_count);
+
+            log_info(logger_master, "## Se desaloja la Query %d (%d) del Worker %d - Motivo: DESCONEXION",
+                     query_id, query->prioridad, worker_id);
+
+            pthread_mutex_unlock(&mutex_workers);
+
+            error_desconexion = true;
+            break;
         }
 
     if (op == WORKER_DATO_LECTURA) // (Asumimos un op_code para READ)
         {
             char* msg = recibir_mensaje(worker_fd, logger_master); // Recibimos el mensaje (sin op_code)
-            log_info(logger_master, "## Se envía un mensaje de lectura de la Query %d...", query_id);
+            log_info(logger_master, "## Se envía un mensaje de lectura de la Query %d en el Worker %d al Query Control", query_id, worker_id);
             enviar_mensaje(msg, query_fd); // Reenviar mensajes intermedios (ej: READ)
             free(msg);
         }
@@ -229,6 +279,7 @@ else if (op == WORKER_FIN_OK) // (Asumimos un op_code para FIN)
         {
             log_info(logger_master, "## Se terminó la Query %d en el Worker %d", query_id, worker_id);
             enviar_mensaje("FINALIZADA:OK", query_fd); 
+            log_info(logger_master, "## Se desconecta un Query Control. Se finaliza la Query %d con prioridad %d. Nivel multiprocesamiento %d",query_id, query->prioridad, workers_count);
             break;
         }
         else if (op == WORKER_DESALOJADO_PC) // (Asumimos un op_code para DESALOJO)
@@ -237,29 +288,32 @@ else if (op == WORKER_FIN_OK) // (Asumimos un op_code para FIN)
             recv(worker_fd, &pc_recibido, sizeof(int), MSG_WAITALL);
             query->pc = pc_recibido; // <-- Actualizamos el PC
             desalojada = true;
-            log_info(logger_master, "## Se desalojó la Query %d (PC: %d)", query_id, pc_recibido);
             break;
         }
 
     }
 
-    // Liberar el worker
-    pthread_mutex_lock(&mutex_workers);
-    workers[idx_worker].ocupado = false;
-    workers[idx_worker].query_asignada = NULL;
+    // LIBERAR WORKER (Solo si no se murió)
+    if (!error_desconexion) {
+        pthread_mutex_lock(&mutex_workers);
+        workers[idx_worker].ocupado = false;
+        workers[idx_worker].query_asignada = NULL;
 
-    log_info(logger_master, "Worker %d liberado.", worker_id);
-    sem_post(&sem_workers_libres);
+        log_info(logger_master, "Worker %d liberado (pasa a estar disponible).", worker_id);
+        sem_post(&sem_workers_libres);
+        pthread_mutex_unlock(&mutex_workers);
+    }
 
-    pthread_mutex_unlock(&mutex_workers);
-    if (desalojada) {
-    agregar_a_ready(query);
+if (desalojada) {
+        agregar_a_ready(query);
     } else {
         close(query_fd);
-        list_destroy_and_destroy_elements(query->instrucciones, free);
+        if (query->instrucciones)
+            list_destroy_and_destroy_elements(query->instrucciones, free);
         free(query);
     }
 
     free(args);
     return NULL;
 }
+

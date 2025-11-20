@@ -7,57 +7,23 @@ COMANDO PARA DEBUGGEAR DEBAJO:
 
 t_log *logger_query;
 t_config* config_query;
-t_list* leer_instrucciones_query(char* path_query) {
-	FILE* archivo = fopen(path_query, "r");
-	if (archivo == NULL) {
-		perror("Error al abrir el archivo de query");
-		return NULL;
-	}
-	t_list* instrucciones = list_create();
-	char* linea = NULL;
-	size_t len = 0;
-	while (getline(&linea, &len, archivo) != -1) {
-		// Sacar salto de línea
-		linea[strcspn(linea, "\n")] = 0;
-		if (strlen(linea) > 0)
-			list_add(instrucciones, strdup(linea));
-	}
-	free(linea);
-	fclose(archivo);
-	return instrucciones;
-}
+t_list* leer_instrucciones_query(char* path_query);
 
 int main(int argc, char* argv[])
 {
 
-	char* archivo_config;
-    char* archivo_query;
-    int prioridad;
-
-    // Si no se pasan argumentos → modo debug 
-    if (argc < 4) {
-        printf("⚙️  Modo debug activado (sin argumentos)\n");
-        archivo_config = "./src/archivo_config";
-        archivo_query  = "./src/demo.qry";
-        prioridad      = 5;
-    } else {
-        archivo_config = argv[1]; 
-        archivo_query  = argv[2];
-        prioridad      = atoi(argv[3]);
-    }
-	//DESPUES DESCOMENTAR
-	// if (argc < 4) {
-    //     printf("Uso: %s [archivo_config] [archivo_query] [prioridad]\n", argv[0]);
-	// 	return EXIT_FAILURE;
-    // }
+	 if (argc < 4) {
+        printf("Uso: %s [archivo_config] [archivo_query] [prioridad]\n", argv[0]);
+		return EXIT_FAILURE;
+     }
 	
-	// char* archivo_config = argv[1]; 
-    // char* archivo_query = argv[2];
-    // int prioridad = atoi(argv[3]);
+	 char* archivo_config = argv[1]; 
+     char* archivo_query = argv[2];
+     int prioridad = atoi(argv[3]);
 
 	//Iniciando logger
 	logger_query = iniciar_logger("Query.log", "QUERY-LOG", 1, LOG_LEVEL_INFO);
-	config_query = iniciar_config("query.config");
+	config_query = iniciar_config(archivo_config);
 
     char* ip_master = config_get_string_value(config_query, "IP_MASTER");
     char* puerto_master = config_get_string_value(config_query, "PUERTO_MASTER");
@@ -140,4 +106,24 @@ int main(int argc, char* argv[])
 	terminar_programa(conexion_master, logger_query, config_query);
 
 	return 0;
+}
+
+t_list* leer_instrucciones_query(char* path_query) {
+	FILE* archivo = fopen(path_query, "r");
+	if (archivo == NULL) {
+		perror("Error al abrir el archivo de query");
+		return NULL;
+	}
+	t_list* instrucciones = list_create();
+	char* linea = NULL;
+	size_t len = 0;
+	while (getline(&linea, &len, archivo) != -1) {
+		// Sacar salto de línea
+		linea[strcspn(linea, "\n")] = 0;
+		if (strlen(linea) > 0)
+			list_add(instrucciones, strdup(linea));
+	}
+	free(linea);
+	fclose(archivo);
+	return instrucciones;
 }

@@ -30,7 +30,7 @@ int crear_conexion(char* ip, char* puerto, t_log* logger);
 void enviar_mensaje(char* mensaje, int socket_cliente);
 
 void agregar_a_paquete(t_paquete* paquete, void* valor, int tamanio);
-void enviar_paquete(t_paquete* paquete, int socket_cliente);
+int enviar_paquete(t_paquete* paquete, int socket_cliente);
 void liberar_conexion(int socket_cliente);
 void eliminar_paquete(t_paquete* paquete);
 t_paquete* crear_paquete(op_code codigo);

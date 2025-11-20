@@ -20,7 +20,7 @@ typedef enum
     // --- Del Master al Worker ---
     QUERY_INSTRUCCION,      // El paquete inicial que envía el Master con las instrucciones
     MASTER_DESALOJAR,       // Orden del Master al Worker para que detenga la query
-
+    
     // --- Del Worker al Master ---
     WORKER_DATO_LECTURA,    // El Worker devuelve el resultado de un READ
     WORKER_FIN_OK,          // El Worker avisa que la query terminó exitosamente

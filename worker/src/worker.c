@@ -38,11 +38,11 @@ int main(int argc, char* argv[])
         return EXIT_FAILURE;
     }
 
-    char* config_path = argv[1];
+    char* archivo_config = argv[1];
     int id_worker = atoi(argv[2]);
 
     logger_worker = iniciar_logger("Worker.log", "WORKER", 1, LOG_LEVEL_INFO);
-    config_worker = iniciar_config("worker.config");
+    config_worker = iniciar_config(archivo_config);
     log_info(logger_worker, "Iniciando Worker con ID: %d", id_worker);
 
     char* ip_master   = config_get_string_value(config_worker, "IP_MASTER");
