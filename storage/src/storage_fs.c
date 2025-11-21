@@ -122,7 +122,6 @@ int crear_file_tag(const char* nombre_file, const char* tag) {
 }
 
 int truncar_file_tag(const char* nombre_file, const char* tag, size_t new_size_bytes, int query_id) {
-    //
     int blocks_needed = (int)((new_size_bytes + block_size - 1) / block_size);
     if (blocks_needed < 0) blocks_needed = 0;
 
@@ -196,14 +195,114 @@ void storage_fs_init(char* punto_montaje, int block_size, t_log* logger) {
     log_info(logger, "Inicializando FS en %s con bloque de %d bytes", punto_montaje, block_size);
 }
 
+
 void crear_tag(char* file_origen, char* tag_origen, char* tag_dest) {
-    // Implementar lógica de TAG
-    log_warning(logger_storage, "Funcionalidad crear_tag no implementada aún");
+    char path_origen[PATH_MAX];
+    char path_dest[PATH_MAX];
+    char path_file[PATH_MAX];
+
+    snprintf(path_origen, PATH_MAX, "%s/files/%s/%s", punto_montaje, file_origen, tag_origen);
+    snprintf(path_dest, PATH_MAX, "%s/files/%s/%s", punto_montaje, file_origen, tag_dest);
+    snprintf(path_file, PATH_MAX, "%s/files/%s", punto_montaje, file_origen);
+
+    if (access(path_origen, F_OK) != 0) {
+        log_error(logger_storage, "crear_tag: no existe el origen %s:%s", file_origen, tag_origen);
+        return;
+    }
+
+    if (access(path_dest, F_OK) == 0) {
+        log_warning(logger_storage, "crear_tag: destino ya existe %s:%s", file_origen, tag_dest);
+        return;
+    }
+
+    /* Crear estructura de directorios destino */
+    mkdir_recursive(punto_montaje);
+    mkdir_recursive(path_file);
+    mkdir_recursive(path_dest);
+
+    /* Copiar metadata: mantener el resto pero forzar ESTADO=WORK_IN_PROGRESS */
+    char meta_orig[PATH_MAX], meta_dest[PATH_MAX];
+    snprintf(meta_orig, PATH_MAX, "%s/metadata.config", path_origen);
+    snprintf(meta_dest, PATH_MAX, "%s/metadata.config", path_dest);
+
+    FILE* mo = fopen(meta_orig, "r");
+    if (mo) {
+        FILE* md = fopen(meta_dest, "w");
+        if (!md) {
+            log_error(logger_storage, "crear_tag: no se puede crear metadata destino %s: %s", meta_dest, strerror(errno));
+            fclose(mo);
+            return;
+        }
+        char line[1024];
+        int wrote_estado = 0;
+        while (fgets(line, sizeof(line), mo)) {
+            if (strncmp(line, "ESTADO=", 7) == 0) {
+                fprintf(md, "ESTADO=WORK_IN_PROGRESS\n");
+                wrote_estado = 1;
+            } else {
+                fputs(line, md);
+            }
+        }
+        if (!wrote_estado) fprintf(md, "ESTADO=WORK_IN_PROGRESS\n");
+        fclose(mo);
+        fclose(md);
+    } else {
+        /* Si no existe metadata de origen, crear una por defecto */
+        FILE* md = fopen(meta_dest, "w");
+        if (!md) {
+            log_error(logger_storage, "crear_tag: no se puede crear metadata destino %s: %s", meta_dest, strerror(errno));
+            return;
+        }
+        fprintf(md, "TAMANIO=0\nBLOCKS=[]\nESTADO=WORK_IN_PROGRESS\n");
+        fclose(md);
+    }
+
+    /* Copiar logical_blocks: intentar crear hardlinks de los archivos regulares */
+    /*char logical_origen[PATH_MAX], logical_dest[PATH_MAX];
+    snprintf(logical_origen, PATH_MAX, "%s/logical_blocks", path_origen);
+    snprintf(logical_dest, PATH_MAX, "%s/logical_blocks", path_dest);
+    mkdir_recursive(logical_dest);
+
+    DIR* d = opendir(logical_origen);
+    if (d) {
+        struct dirent* ent;
+        while ((ent = readdir(d)) != NULL) {
+            if (ent->d_type == DT_REG) {
+                char src[PATH_MAX], dst[PATH_MAX];
+                snprintf(src, PATH_MAX, "%s/%s", logical_origen, ent->d_name);
+                snprintf(dst, PATH_MAX, "%s/%s", logical_dest, ent->d_name);
+                if (link(src, dst) != 0) {
+                    /* Si hardlink falla, hacer copia de bytes 
+                    FILE* fs = fopen(src, "rb");
+                    FILE* fd = fopen(dst, "wb");
+                    if (!fs || !fd) {
+                        log_error(logger_storage, "crear_tag: error copiando %s -> %s: %s", src, dst, strerror(errno));
+                        if (fs) fclose(fs);
+                        if (fd) fclose(fd);
+                        continue;
+                    }
+                    char buf[4096];
+                    size_t r;
+                    while ((r = fread(buf, 1, sizeof(buf), fs)) > 0) fwrite(buf, 1, r, fd);
+                    fclose(fs);
+                    fclose(fd);
+                }
+            }
+        }
+        closedir(d);
+    } else {
+        /* No hay logical_blocks: está bien, puede ser un tag vacío 
+        if (errno != ENOENT) {
+            log_warning(logger_storage, "crear_tag: no se puede abrir logical_blocks origen %s: %s", logical_origen, strerror(errno));
+        }
+    }
+    */
+    log_info(logger_storage, "crear_tag: Copiado %s:%s -> %s:%s", file_origen, tag_origen, file_origen, tag_dest);
 }
 
 void eliminar_tag(char* nombre_file, char* tag) {
     // Implementar lógica de DELETE
-    log_warning(logger_storage, "Funcionalidad eliminar_tag no implementada aún");
+   log_warning(logger_storage, "Funcionalidad eliminar_tag no implementada aún");
 }
 
 void marcar_commit(char* nombre_file, char* tag) {
