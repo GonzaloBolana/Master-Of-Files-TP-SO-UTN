@@ -299,24 +299,162 @@ void crear_tag(char* file_origen, char* tag_origen, char* tag_dest) {
     */
     log_info(logger_storage, "crear_tag: Copiado %s:%s -> %s:%s", file_origen, tag_origen, file_origen, tag_dest);
 }
+void marcar_commit(char* nombre_file, char* tag) {
+    // Implementar lógica de COMMIT
+    
+    char dir_tag[PATH_MAX];
+    char meta_path[PATH_MAX];
+
+    snprintf(dir_tag, PATH_MAX, "%s/files/%s/%s", punto_montaje, nombre_file, tag);
+    snprintf(meta_path, PATH_MAX, "%s/metadata.config", dir_tag);
+
+    if (access(dir_tag, F_OK) != 0) {
+        log_error(logger_storage, "marcar_commit: tag no existe %s:%s", nombre_file, tag);
+        return;
+    }
+
+    // Leemos metadata existente (si la hay) para conservar tamaño y bloques
+    size_t tam = 0;
+    char blocks_line[4096] = "BLOCKS=[]";
+    FILE* mf = fopen(meta_path, "r");
+    if (mf) {
+        char line[1024];
+        while (fgets(line, sizeof(line), mf)) {
+            if (strncmp(line, "TAMANIO=", 8) == 0 || strncmp(line, "TAMAÑO=", 7) == 0) {
+                // parsear número (manejar TAMAÑO o TAMANIO)
+                char* eq = strchr(line, '=');
+                if (eq) tam = (size_t)atoll(eq + 1);
+            } else if (strncmp(line, "BLOCKS=", 7) == 0) {
+                snprintf(blocks_line, sizeof(blocks_line), "%s", line);
+                // quitar newline
+                size_t ln = strlen(blocks_line);
+                if (ln > 0 && blocks_line[ln-1] == '\n') blocks_line[ln-1] = '\0';
+            }
+        }
+        fclose(mf);
+    }
+
+    // Reescribir metadata con ESTADO=COMMITED
+    FILE* wf = fopen(meta_path, "w");
+    if (!wf) {
+        log_error(logger_storage, "marcar_commit: no se puede escribir metadata %s", meta_path);
+        return;
+    }
+    fprintf(wf, "TAMANIO=%zu\n%s\nESTADO=COMMITED\n", tam, blocks_line);
+    fclose(wf);
+    log_info(logger_storage, "marcar_commit: %s:%s marcado como COMMITED", nombre_file, tag);
+    
+    //log_warning(logger_storage, "Funcionalidad marcar_commit no implementada aún");
+}
 
 void eliminar_tag(char* nombre_file, char* tag) {
     // Implementar lógica de DELETE
    log_warning(logger_storage, "Funcionalidad eliminar_tag no implementada aún");
 }
 
-void marcar_commit(char* nombre_file, char* tag) {
-    // Implementar lógica de COMMIT
-    log_warning(logger_storage, "Funcionalidad marcar_commit no implementada aún");
-}
-
 void* leer_bloque_logico(char* nombre_file, char* tag, int nro_pag) {
     // Implementar lógica de LEER BLOQUE
-    log_warning(logger_storage, "Funcionalidad leer_bloque_logico no implementada aún");
-    return NULL;
+    char logical_path[PATH_MAX];
+    snprintf(logical_path, PATH_MAX, "%s/files/%s/%s/logical_blocks/%06d.dat", punto_montaje, nombre_file, tag, nro_pag);
+
+    void* buf = malloc(block_size);
+    if (!buf) return NULL;
+
+    if (access(logical_path, F_OK) != 0) {
+        // si no existe el bloque, devolver ceros
+        memset(buf, 0, block_size);
+        log_warning(logger_storage, "leer_bloque_logico: bloque no existe %s:%s pag=%d -> devuelvo ceros", nombre_file, tag, nro_pag);
+        return buf;
+    }
+
+    FILE* f = fopen(logical_path, "rb");
+    if (!f) {
+        free(buf);
+        log_error(logger_storage, "leer_bloque_logico: no se puede abrir %s: %s", logical_path, strerror(errno));
+        return NULL;
+    }
+
+    size_t r = fread(buf, 1, block_size, f);
+    if (r < (size_t)block_size) {
+        // si leyo menos, rellenar con ceros el resto
+        memset((char*)buf + r, 0, block_size - r);
+    }
+    
+    fclose(f);
+    return buf;
+
+    // log_warning(logger_storage, "Funcionalidad leer_bloque_logico no implementada aún");
+    // return NULL;
 }
 
 void escribir_bloque_logico(char* nombre_file, char* tag, int nro_pag, void* datos) {
     // Implementar lógica de ESCRIBIR BLOQUE
-    log_warning(logger_storage, "Funcionalidad escribir_bloque_logico no implementada aún");
+    
+    char dir_tag[PATH_MAX];
+    char logical_dir[PATH_MAX];
+    char logical_path[PATH_MAX];
+
+    snprintf(dir_tag, PATH_MAX, "%s/files/%s/%s", punto_montaje, nombre_file, tag);
+    snprintf(logical_dir, PATH_MAX, "%s/logical_blocks", dir_tag);
+    snprintf(logical_path, PATH_MAX, "%s/%06d.dat", logical_dir, nro_pag);
+
+    // Asegurarnos de que existan dirs
+    mkdir_recursive(dir_tag);
+    mkdir_recursive(logical_dir);
+
+    // Si ya existe archivo lógico, lo reemplazamos por un nuevo bloque físico (copy-on-write)
+    // Reservar bloque físico
+    pthread_mutex_lock(&mutex_bitmap);
+    int phys_index = reservar_bloque_fisico();
+    if (phys_index < 0) {
+        pthread_mutex_unlock(&mutex_bitmap);
+        log_error(logger_storage, "escribir_bloque_logico: no hay bloques físicos libres");
+        return;
+    }
+    // marcar bit como ocupado
+    bitarray_set_bit(g_bitmap, phys_index);
+    pthread_mutex_unlock(&mutex_bitmap);
+
+    char phys_path[PATH_MAX];
+    snprintf(phys_path, PATH_MAX, "%s/block%06d.dat", physical_dir, phys_index);
+
+    // Crear/abrir archivo físico y escribir datos
+    FILE* pf = fopen(phys_path, "wb");
+    if (!pf) {
+        // liberar bit si fallo
+        pthread_mutex_lock(&mutex_bitmap);
+        bitarray_clean_bit(g_bitmap, phys_index);
+        pthread_mutex_unlock(&mutex_bitmap);
+
+        log_error(logger_storage, "escribir_bloque_logico: no se puede crear físico %s: %s", phys_path, strerror(errno));
+        return;
+    }
+    size_t w = fwrite(datos, 1, block_size, pf);
+    fclose(pf);
+    if (w != (size_t)block_size) {
+        log_error(logger_storage, "escribir_bloque_logico: escritura incompleta en %s (w=%zu)", phys_path, w);
+        // no hacemos unlink del archivo físico
+    }
+
+    // Reemplazar enlace lógico por el nuevo físico: primero unlink si existe, luego link
+    if (access(logical_path, F_OK) == 0) {
+        if (unlink(logical_path) != 0) {
+            log_warning(logger_storage, "escribir_bloque_logico: no se pudo unlinkar %s: %s", logical_path, strerror(errno));
+            // seguimos intentándolo de todos modos
+        }
+    }
+
+    if (link(phys_path, logical_path) != 0) {
+        log_error(logger_storage, "escribir_bloque_logico: no se pudo linkear %s -> %s : %s", phys_path, logical_path, strerror(errno));
+        // En caso de error podemos liberar el bloque físico (opcional)
+        pthread_mutex_lock(&mutex_bitmap);
+        bitarray_clean_bit(g_bitmap, phys_index);
+        pthread_mutex_unlock(&mutex_bitmap);
+        return;
+    }
+
+    log_info(logger_storage, "escribir_bloque_logico: escrito %s:%s pag=%d -> phys block %d", nombre_file, tag, nro_pag, phys_index);
+
+    // NOTA: no actualizamos metadata (TAMANIO/BLOCKS) acá — lo hace TRUNCATE/CREATE/COMMIT según tu diseño.
+    //log_warning(logger_storage, "Funcionalidad escribir_bloque_logico no implementada aún");
 }
