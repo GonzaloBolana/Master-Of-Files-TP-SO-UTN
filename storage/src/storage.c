@@ -4,13 +4,11 @@ t_log* logger_storage;
 t_config* config_storage;
 t_bitarray* g_bitmap = NULL;
 char* punto_montaje;
-int block_size;
+int workers_connected = 0; 
+pthread_mutex_t mutex_workers_count = PTHREAD_MUTEX_INITIALIZER;
 pthread_mutex_t mutex_bitmap;
 
 static int server_fd = -1;
-
-void* atender_cliente_hilo(void* socket_ptr);
-void procesar_operacion_worker(int fd_worker);
 
 int main(int argc, char* argv[])
 {
@@ -24,16 +22,20 @@ int main(int argc, char* argv[])
     }
 
     punto_montaje = config_get_string_value(config_storage, "PUNTO_MONTAJE");
-    block_size = config_get_int_value(config_storage, "BLOCK_SIZE");
     char* puerto = config_get_string_value(config_storage, "PUERTO_ESCUCHA");
 
-    if (!punto_montaje || block_size <= 0 || !puerto) {
-        log_error(logger_storage, "Config incompleta: PUNTO_MONTAJE/BLOCK_SIZE/PUERTO_ESCUCHA obligatorios");
+    if (!punto_montaje || !puerto) {
+        log_error(logger_storage, "Config incompleta: PUNTO_MONTAJE/PUERTO_ESCUCHA obligatorios");
         return EXIT_FAILURE;
     }
     
     pthread_mutex_init(&mutex_bitmap, NULL);
-    storage_fs_init(punto_montaje, block_size, logger_storage);
+    storage_fs_init(punto_montaje, logger_storage);
+
+    if (block_size <= 0) {
+        log_error(logger_storage, "Error crítico: BLOCK_SIZE no se cargó correctamente desde superblock.config");
+        return EXIT_FAILURE;
+    }
 
     server_fd = iniciar_servidor(puerto, logger_storage);
     if (server_fd == -1) {
@@ -44,39 +46,46 @@ int main(int argc, char* argv[])
     log_info(logger_storage, "## STORAGE inicializado - Puerto: %s - BLOCK_SIZE: %d - PUNTO_MONTAJE: %s",
              puerto, block_size, punto_montaje);
 
-    while (1) {
+while (1) {
         int fd_worker = esperar_cliente(server_fd, logger_storage);
-        if (fd_worker < 0) {
-            log_error(logger_storage, "Error aceptando cliente");
-            continue;
-        }
-        if (send(fd_worker, &block_size, sizeof(int), 0) <= 0) {
-            log_error(logger_storage, "Error en handshake block_size con worker");
+        if (fd_worker < 0) continue;
+
+        // 1. Mandamos Block Size (Protocolo)
+        send(fd_worker, &block_size, sizeof(int), 0);
+
+        // 2. Recibimos ID del Worker (IMPORTANTE: El Worker debe mandarlo)
+        int worker_id = 0;
+        if (recv(fd_worker, &worker_id, sizeof(int), MSG_WAITALL) <= 0) {
+            log_error(logger_storage, "Falló handshake con Worker");
             close(fd_worker);
             continue;
         }
 
-        log_info(logger_storage, "Worker conectado (fd=%d). Se envió BLOCK_SIZE=%d", fd_worker, block_size);
-        
+        // 3. Actualizamos contador y LOGUEAMOS
+        pthread_mutex_lock(&mutex_workers_count);
+        workers_connected++;
+        log_info(logger_storage, "## Se conecta el Worker %d - Cantidad de Workers: %d", 
+                 worker_id, workers_connected);
+        pthread_mutex_unlock(&mutex_workers_count);
+
+        // Lanzamos hilo
         pthread_t thread_id;
-        int* fd_ptr = malloc(sizeof(int)); // Memoria dinámica para pasar el FD
-        *fd_ptr = fd_worker;
+        t_worker_info* info = malloc(sizeof(t_worker_info));
+        info->fd = fd_worker;
+        info->id = worker_id;
 
-        if (pthread_create(&thread_id, NULL, atender_cliente_hilo, fd_ptr) != 0) {
-            log_error(logger_storage, "Error al crear hilo para worker");
-            free(fd_ptr);
+        if (pthread_create(&thread_id, NULL, atender_cliente_hilo, (void*)info) != 0) {
+            free(info);
             close(fd_worker);
             continue;
         }
-        //procesar_operacion_worker(fd_worker);
-
-        //close(fd_worker);
-        log_info(logger_storage, "Worker desconectado (fd=%d).", fd_worker);
+        pthread_detach(thread_id);
     }
-
 
     config_destroy(config_storage);
     log_destroy(logger_storage);
+    config_destroy(blocks_hash_config);
+    if (path_hash_index) free(path_hash_index);
     close(server_fd);
     return 0;
 }
@@ -278,15 +287,22 @@ void procesar_operacion_worker(int fd_worker)
     }
 }
 
-void* atender_cliente_hilo(void* socket_ptr) {
-    int fd_worker = *(int*)socket_ptr;
-    free(socket_ptr); // Liberamos la memoria del puntero
+void* atender_cliente_hilo(void* arg) {
+    t_worker_info* info = (t_worker_info*)arg;
+    int fd = info->fd;
+    int id = info->id;
+    free(info);
 
-    // Llamamos a tu lógica de siempre
-    procesar_operacion_worker(fd_worker);
+    procesar_operacion_worker(fd);
 
-    // Cuando termina el while(1) de procesar, cerramos y salimos
-    close(fd_worker);
-    log_info(logger_storage, "Worker desconectado (fd=%d).", fd_worker);
+    // LOG OBLIGATORIO DE DESCONEXIÓN
+    pthread_mutex_lock(&mutex_workers_count);
+    workers_connected--;
+    log_info(logger_storage, "## Se desconecta el Worker %d - Cantidad de Workers: %d", 
+             id, workers_connected);
+    pthread_mutex_unlock(&mutex_workers_count);
+
+    close(fd);
     return NULL;
 }
+

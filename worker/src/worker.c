@@ -15,6 +15,7 @@ int fd_master;
 t_memoria_worker* administrador_memoria;
 int retardo_memoria;
 int block_size;
+char* path_queries;
 
 bool hay_mensaje_en_socket(int socket_fd);
 void memoria_flush_all(int query_id);
@@ -26,7 +27,7 @@ void memoria_invalidar_tabla(char* file_tag, int query_id);
 void memoria_flush_all(int query_id); // Ya estaba declarada abajo, pero mejor ponela acá
 void* leer_pagina_de_storage(char* file_tag, int nro_pagina, int query_id);
 void escribir_pagina_en_storage(char* file_tag, int nro_pagina, void* datos, int query_id);
-int ejecutar_algoritmo_reemplazo(int query_id);
+int ejecutar_algoritmo_reemplazo(int query_id, char* file_nuevo, char* tag_nuevo, int pag_nueva);
 
 t_memoria_worker* inicializar_memoria(int tam_total, int tam_pag);
 void ejecutar_instrucciones(t_list* instrucciones, int socket_master, int query_id, int pc_inicial);
@@ -54,6 +55,12 @@ int main(int argc, char* argv[])
     int tam_memoria   = config_get_int_value(config_worker, "TAM_MEMORIA");
     retardo_memoria   = config_get_int_value(config_worker, "RETARDO_MEMORIA");
 
+    path_queries = config_get_string_value(config_worker, "PATH_QUERIES");
+    
+    if (path_queries == NULL) {
+        path_queries = "PATH_NO_DEFINIDO"; // Valor por defecto para que no rompa
+    }
+
    
     fd_storage = crear_conexion(ip_storage, port_storage, logger_worker);
     if (fd_storage <= 0) {
@@ -65,6 +72,8 @@ int main(int argc, char* argv[])
     recv(fd_storage, &block_size, sizeof(int), MSG_WAITALL);
     log_info(logger_worker, "BLOCK_SIZE recibido del Storage: %d", block_size);
 
+    //ID para que el Storage pueda loguear quién sos
+    send(fd_storage, &id_worker, sizeof(int), 0);
 
     administrador_memoria = inicializar_memoria(tam_memoria, block_size);
 
@@ -110,6 +119,7 @@ int main(int argc, char* argv[])
 
 void ejecutar_instrucciones(t_list* instrucciones, int socket_master, int query_id, int pc_inicial)
 {
+    log_info(logger_worker, "## Query %d: Se recibe la Query. El path de operaciones es: %s", query_id, path_queries);
     for (int pc = pc_inicial; pc < instrucciones->elements_count; pc++)
     {
   
@@ -118,7 +128,7 @@ void ejecutar_instrucciones(t_list* instrucciones, int socket_master, int query_
             recv(socket_master, &opcode, sizeof(op_code), 0);
 
             if (opcode == MASTER_DESALOJAR) {
-                log_warning(logger_worker, "Query %d desalojada. PC=%d", query_id, pc);
+                log_info(logger_worker, "## Query %d: Desalojada por pedido del Master", query_id);
 
                 memoria_flush_all(query_id);
 
@@ -132,7 +142,7 @@ void ejecutar_instrucciones(t_list* instrucciones, int socket_master, int query_
 
         char* linea = list_get(instrucciones, pc);
 
-        log_info(logger_worker, "## Query %d: EXEC PC=%d - %s", query_id, pc, linea);
+        log_info(logger_worker, "## Query %d: FETCH - Program Counter: %d - %s", query_id, pc, linea);
 
         char buffer[256];
         strcpy(buffer, linea);
@@ -317,7 +327,7 @@ void ejecutar_instrucciones(t_list* instrucciones, int socket_master, int query_
     
         else if (strcmp(inst, "END") == 0)
         {
-            log_info(logger_worker, "## Query %d finalizada", query_id);
+            log_info(logger_worker, "## Query %d: - Instrucción realizada: %s", query_id, linea);
             op_code r = WORKER_FIN_OK;
             send(socket_master, &r, sizeof(op_code), 0);
             break;
@@ -489,7 +499,6 @@ void memoria_flush_all(int query_id) {
 
 t_pagina* obtener_pte_y_manejar_page_fault(char* file_tag_str, int numero_pagina, int query_id);
 void atender_page_fault(t_pagina* pagina_pte, char* file_tag_str, int query_id);
-int ejecutar_algoritmo_reemplazo(int query_id);
 
 void* memoria_leer_bytes(char* file_tag, int dir_logica, int tamanio, int query_id) {
     void* buffer = malloc(tamanio);
@@ -518,7 +527,8 @@ void* memoria_leer_bytes(char* file_tag, int dir_logica, int tamanio, int query_
         bytes_leidos += bytes_a_leer;
 
         // 4. Log de acceso
-        log_info(logger_worker, "Query %d: Acción: LEER - Dirección Física: %p - Tamaño: %d", query_id, dir_fisica, bytes_a_leer);
+        char* valor_str = strndup((char*)buffer + bytes_leidos, bytes_a_leer);
+        log_info(logger_worker, "Query %d: Acción: LEER - Dirección Física: %p - Valor: %s", query_id, dir_fisica, valor_str);
     }
     return buffer;
 }
@@ -552,7 +562,8 @@ void memoria_escribir_bytes(char* file_tag, int dir_logica, int tamanio, void* c
         pagina->bit_modificado = 1;
         
         // 5. Log de acceso
-        log_info(logger_worker, "Query %d: Acción: ESCRIBIR - Dirección Física: %p - Tamaño: %d", query_id, dir_fisica, bytes_a_escribir);
+        char* valor_str = strndup((char*)contenido + bytes_escritos, bytes_a_escribir);
+log_info(logger_worker, "Query %d: Acción: ESCRIBIR - Dirección Física: %p - Valor: %s", query_id, dir_fisica, valor_str);
     }
 }
 
@@ -591,13 +602,19 @@ t_pagina* obtener_pte_y_manejar_page_fault(char* file_tag_str, int numero_pagina
 }
 
 void atender_page_fault(t_pagina* pagina_pte, char* file_tag_str, int query_id) {
+    
+    //Solo para el LOG:
+    char* temp_str = strdup(file_tag_str);
+    char* file_log = strtok(temp_str, ":");
+    char* tag_log = strtok(NULL, ":");
+    
     // 1. Buscar un frame libre
     int frame_libre = buscar_frame_libre(administrador_memoria);
     
     if (frame_libre == -1) {
         // 2. No hay libres -> Ejecutar algoritmo de reemplazo
         log_warning(logger_worker, "Query %d: Memoria llena. Buscando víctima para reemplazo.", query_id);
-        frame_libre = ejecutar_algoritmo_reemplazo(query_id);
+        frame_libre = ejecutar_algoritmo_reemplazo(query_id, file_log, tag_log, pagina_pte->numero_pagina);
     }
     
     // 3. Traer la página del Storage
@@ -616,16 +633,17 @@ void atender_page_fault(t_pagina* pagina_pte, char* file_tag_str, int query_id) 
     pagina_pte->bit_uso = 1;        // Se acaba de usar
     pagina_pte->frame_donde_esta = frame_libre;
     
-    log_info(logger_worker, "Query %d: Se asigna el Marco: %d a la Página: %d perteneciente al File: %s Tag: ...", 
-             query_id, frame_libre, pagina_pte->numero_pagina, file_tag_str);
+    log_info(logger_worker, "Query %d: Se asigna el Marco: %d a la Página: %d perteneciente al - File: %s - Tag: %s", 
+             query_id, frame_libre, pagina_pte->numero_pagina, file_log, tag_log);
              
-    log_info(logger_worker, "Query %d: Memoria Add - File: %s - Tag: ... - Pagina: %d - Marco: %d", 
-             query_id, file_tag_str, pagina_pte->numero_pagina, frame_libre);
+    log_info(logger_worker, "Query %d: - Memoria Add - File: %s - Tag: %s - Pagina: %d - Marco: %d", 
+             query_id, file_log, tag_log, pagina_pte->numero_pagina, frame_libre);
     
     free(datos_del_storage);
+    free(temp_str);
 }
 
-int ejecutar_algoritmo_reemplazo(int query_id) {
+int ejecutar_algoritmo_reemplazo(int query_id, char* file_nuevo, char* tag_nuevo, int pag_nueva){
     char* algoritmo = config_get_string_value(config_worker, "ALGORITMO_REEMPLAZO");
     int frame_victima = -1;
 
@@ -672,10 +690,15 @@ int ejecutar_algoritmo_reemplazo(int query_id) {
     }
 
     t_pagina* pagina_victima = administrador_memoria->tabla_de_frames[frame_victima].pagina_asignada;
+    
+    char* temp_victima = strdup(pagina_victima->tabla_asociada->file_tag);
+    char* file_viejo = strtok(temp_victima, ":");
+    char* tag_viejo = strtok(NULL, ":");
 
     if (pagina_victima->bit_modificado) {
-        log_warning(logger_worker, "Query %d: Reemplazo - Víctima (Página %d, Frame %d) está sucia. Flusheando a Storage.", 
-                 query_id, pagina_victima->numero_pagina, frame_victima);
+        log_info(logger_worker, "## Query %d: Se reemplaza la página %s:%s/%d por la %s:%s/%d",
+             query_id, file_viejo, tag_viejo, pagina_victima->numero_pagina,
+             file_nuevo, tag_nuevo, pag_nueva);
         
         escribir_pagina_en_storage(
             pagina_victima->tabla_asociada->file_tag, 
@@ -686,8 +709,8 @@ int ejecutar_algoritmo_reemplazo(int query_id) {
     }
     
 
-    log_info(logger_worker, "Query %d: Se libera el Marco: %d perteneciente al File: %s Tag: ...", 
-             query_id, frame_victima, pagina_victima->tabla_asociada->file_tag);
+    log_info(logger_worker, "Query %d: Se libera el Marco: %d perteneciente al - File: %s - Tag: %s", 
+             query_id, frame_victima, file_viejo, tag_viejo);
 
     pagina_victima->bit_presencia = 0;
     pagina_victima->bit_modificado = 0;

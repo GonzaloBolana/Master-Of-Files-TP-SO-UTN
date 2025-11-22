@@ -373,16 +373,3 @@ void desalojar_worker(int idx_victima) {
     op_code op = MASTER_DESALOJAR; 
     send(fd_victima, &op, sizeof(op_code), 0);
 }
-//Al main de master
-    // sem_init(&sem_queries_ready, 0, 0);
-
-    // pthread_t hilo_planificador;
-    // pthread_create(&hilo_planificador, NULL, planificador_fifo, NULL);
-
-    // // En un entorno real, esto sería el servidor que recibe las Queries
-    // simular_llegada_queries();
-
-    // pthread_join(hilo_planificador, NULL);
-    // sem_destroy(&sem_queries_ready);
-    // return 0;
-

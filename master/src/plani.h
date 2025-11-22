@@ -57,8 +57,6 @@ extern sem_t sem_queries_ready;
 extern sem_t sem_workers_libres;
 
 extern t_list* cola_ready;
-
-//int cantidad_ready = 0; No lo necesitamos t_list de comunicacion gestiona el tamaño dinamicamente.
  
 extern bool worker_libre;
 extern int next_query_id;
