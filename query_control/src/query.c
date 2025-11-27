@@ -1,10 +1,5 @@
 #include <query.h>
 
-/* 
-COMANDO PARA DEBUGGEAR DEBAJO:
-./bin/query_control ./src/archivo_config ./src/demo.qry 5 
-*/
-
 t_log *logger_query;
 t_config* config_query;
 t_list* leer_instrucciones_query(char* path_query);

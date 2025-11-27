@@ -198,10 +198,36 @@ void ejecutar_instrucciones(t_list* instrucciones, int socket_master, int query_
         else if (strcmp(inst, "WRITE") == 0)
         {
             char* filetag = strtok(NULL, " ");
-            int dir = atoi(strtok(NULL, " "));
-            char* contenido = strtok(NULL, "\n");
+            char* dir_str = strtok(NULL, " ");
 
-            memoria_escribir_bytes(filetag, dir, strlen(contenido), contenido, query_id);
+            if (!filetag || !dir_str) {
+                log_error(logger_worker, "WRITE: Faltan argumentos");
+                continue;
+            }
+
+            int dir = atoi(dir_str);
+
+            char* contenido = strtok(NULL, "");
+
+            if (contenido == NULL) {
+                log_error(logger_worker, "WRITE: Contenido vacío/nulo");
+                continue;
+            }
+
+            while (*contenido == ' ') {
+                contenido++;
+            }
+
+            // Para que no escriba un enter invisible
+            int len = strlen(contenido);
+            if (len > 0 && contenido[len-1] == '\n') {
+                contenido[len-1] = '\0';
+                len--;
+            }
+
+            log_info(logger_worker, "DEBUG WRITE -> Voy a escribir: '%s' (Largo: %d)", contenido, len);
+
+            memoria_escribir_bytes(filetag, dir, len, contenido, query_id);
         }
 
         else if (strcmp(inst, "READ") == 0)
@@ -524,11 +550,13 @@ void* memoria_leer_bytes(char* file_tag, int dir_logica, int tamanio, int query_
         void* dir_fisica = administrador_memoria->memoria_principal + (nro_frame * tam_pag) + desplazamiento;
         
         memcpy(buffer + bytes_leidos, dir_fisica, bytes_a_leer);
-        bytes_leidos += bytes_a_leer;
-
         // 4. Log de acceso
         char* valor_str = strndup((char*)buffer + bytes_leidos, bytes_a_leer);
         log_info(logger_worker, "Query %d: Acción: LEER - Dirección Física: %p - Valor: %s", query_id, dir_fisica, valor_str);
+        free(valor_str);
+
+        bytes_leidos += bytes_a_leer;
+        pagina->bit_uso = 1;
     }
     return buffer;
 }
@@ -556,14 +584,16 @@ void memoria_escribir_bytes(char* file_tag, int dir_logica, int tamanio, void* c
         void* dir_fisica = administrador_memoria->memoria_principal + (nro_frame * tam_pag) + desplazamiento;
         
         memcpy(dir_fisica, contenido + bytes_escritos, bytes_a_escribir);
-        bytes_escritos += bytes_a_escribir;
-
-        // 4. MARCAR COMO SUCIA (MODIFICADA) y de USO
-        pagina->bit_modificado = 1;
         
-        // 5. Log de acceso
+        // 4. Log de acceso
         char* valor_str = strndup((char*)contenido + bytes_escritos, bytes_a_escribir);
-log_info(logger_worker, "Query %d: Acción: ESCRIBIR - Dirección Física: %p - Valor: %s", query_id, dir_fisica, valor_str);
+        log_info(logger_worker, "Query %d: Acción: ESCRIBIR - Dirección Física: %p - Valor: %s", query_id, dir_fisica, valor_str);
+        free(valor_str);
+        
+        //Modificaciones bits
+        bytes_escritos += bytes_a_escribir;
+        pagina->bit_modificado = 1;
+        pagina->bit_uso = 1;
     }
 }
 
@@ -587,7 +617,14 @@ t_pagina* obtener_pte_y_manejar_page_fault(char* file_tag_str, int numero_pagina
     // 3. Verificar si la página está en memoria (Bit de Presencia)
     if (!pagina->bit_presencia) {
         // ¡PAGE FAULT!
-        log_info(logger_worker, "Query %d: Memoria Miss - File: %s - Tag: ... - Pagina: %d", query_id, file_tag_str, numero_pagina);
+        char* temp = strdup(file_tag_str);
+        char* f_log = strtok(temp, ":");
+        char* t_log = strtok(NULL, ":");
+
+        log_info(logger_worker, "Query %d: Memoria Miss - File: %s - Tag: %s - Pagina: %d", query_id, f_log, t_log, numero_pagina);
+
+        free(temp);
+
         atender_page_fault(pagina, file_tag_str, query_id);
     }
     
