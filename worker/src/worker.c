@@ -11,11 +11,14 @@ t_config* config_worker;
 
 int fd_storage;    
 int fd_master;
-
+t_list* leer_script_del_disco(char* nombre_archivo);
 t_memoria_worker* administrador_memoria;
 int retardo_memoria;
 int block_size;
 char* path_queries;
+
+int* lru_tiempos = NULL;
+int lru_contador = 0;
 
 bool hay_mensaje_en_socket(int socket_fd);
 void memoria_flush_all(int query_id);
@@ -89,7 +92,46 @@ int main(int argc, char* argv[])
 
     //int id_worker = config_get_int_value(config_worker, "ID_WORKER"); //SEGMENTATION FAULT DE CONFIG EN COMMONS
     send(fd_master, &id_worker, sizeof(int), 0);
+    while (1) {
+        op_code codigo = recibir_operacion(fd_master);
+        if (codigo == -1) break; // Desconexión
 
+        if (codigo != QUERY_INSTRUCCION) {
+            // ... manejo de errores ...
+            continue;
+        }
+
+        // 1. Recibimos el paquete del Master
+        // (El Master ahora manda UN SOLO elemento en la lista: el nombre del archivo)
+        t_list* paquete_datos = recibir_paquete(fd_master);
+        
+        // Extraemos el nombre del archivo (es el primer elemento)
+        char* nombre_script = strdup((char*)list_get(paquete_datos, 0));
+        
+        // Limpiamos el paquete recibido porque ya copiamos el nombre
+        list_destroy_and_destroy_elements(paquete_datos, free);
+
+        // 2. Recibimos los metadatos (PC, PID, etc.)
+        int prioridad, query_id, pc_inicial;
+        recv(fd_master, &prioridad, sizeof(int), MSG_WAITALL);
+        recv(fd_master, &query_id, sizeof(int), MSG_WAITALL);
+        recv(fd_master, &pc_inicial, sizeof(int), MSG_WAITALL);
+
+        // 3. ¡ACÁ ESTÁ EL CAMBIO! Leemos el archivo del disco local
+        t_list* instrucciones = leer_script_del_disco(nombre_script);
+
+        if (instrucciones != NULL) {
+            // 4. Ejecutamos (Tu función actual ya sabe manejar la lista y el PC)
+            ejecutar_instrucciones(instrucciones, fd_master, query_id, pc_inicial);
+        } else {
+            // Si falló la lectura, avisamos al Master para que no se quede esperando
+            op_code resp = WORKER_FIN_OK; // O un código de error si tenés
+            send(fd_master, &resp, sizeof(op_code), 0);
+        }
+
+        free(nombre_script);
+    }
+/*
     while (1) {
         op_code codigo = recibir_operacion(fd_master);
 
@@ -112,9 +154,43 @@ int main(int argc, char* argv[])
 
         ejecutar_instrucciones(instrucciones, fd_master, query_id, pc_inicial);
     }
-
+*/
     terminar_programa(fd_master, logger_worker, config_worker);
     return 0;
+}
+
+t_list* leer_script_del_disco(char* nombre_archivo) {
+    char path_completo[512];
+    snprintf(path_completo, sizeof(path_completo), "%s/%s", path_queries, nombre_archivo);
+
+    FILE* archivo = fopen(path_completo, "r");
+    if (archivo == NULL) {
+        log_error(logger_worker, "No se pudo abrir el script: %s", path_completo);
+        return NULL;
+    }
+
+    t_list* instrucciones = list_create();
+    char* linea = NULL;
+    size_t len = 0;
+    ssize_t leido;
+
+    while ((leido = getline(&linea, &len, archivo)) != -1) {
+        // Limpiamos el salto de linea del final (\n)
+        if (leido > 0 && linea[leido - 1] == '\n') {
+            linea[leido - 1] = '\0';
+        }
+        
+        // Ignoramos líneas vacías
+        if (strlen(linea) > 0) {
+            list_add(instrucciones, strdup(linea));
+        }
+    }
+
+    free(linea);
+    fclose(archivo);
+    
+    log_info(logger_worker, "Script leído correctamente: %s (%d instrucciones)", path_completo, list_size(instrucciones));
+    return instrucciones;
 }
 
 void ejecutar_instrucciones(t_list* instrucciones, int socket_master, int query_id, int pc_inicial)
@@ -227,7 +303,7 @@ void ejecutar_instrucciones(t_list* instrucciones, int socket_master, int query_
 
             log_info(logger_worker, "DEBUG WRITE -> Voy a escribir: '%s' (Largo: %d)", contenido, len);
 
-            memoria_escribir_bytes(filetag, dir, len, contenido, query_id);
+            memoria_escribir_bytes(filetag, dir, len + 1, contenido, query_id);
         }
 
         else if (strcmp(inst, "READ") == 0)
@@ -482,6 +558,10 @@ t_memoria_worker* inicializar_memoria(int tam_total, int tam_pag) {
     for (int i = 0; i < admin_memoria->cant_frames_total; i++) {
         admin_memoria->tabla_de_frames[i].esta_libre = true;
     }
+    //INICIALIZACIÓN LRU ---
+    // Creamos un array de ints del mismo tamaño que la cantidad de frames
+    lru_tiempos = calloc(admin_memoria->cant_frames_total, sizeof(int));
+    lru_contador = 0;
 
     // --- 4. Inicializar la Lista de Tablas de Páginas (Virtual) ---
     admin_memoria->lista_de_tablas_de_paginas = list_create();
@@ -551,9 +631,11 @@ void* memoria_leer_bytes(char* file_tag, int dir_logica, int tamanio, int query_
         
         memcpy(buffer + bytes_leidos, dir_fisica, bytes_a_leer);
         // 4. Log de acceso
-        char* valor_str = strndup((char*)buffer + bytes_leidos, bytes_a_leer);
-        log_info(logger_worker, "Query %d: Acción: LEER - Dirección Física: %p - Valor: %s", query_id, dir_fisica, valor_str);
-        free(valor_str);
+        char* valor_log = malloc(bytes_a_leer + 1);
+        memcpy(valor_log, (char*)buffer + bytes_leidos, bytes_a_leer);
+        valor_log[bytes_a_leer] = '\0';
+
+        log_info(logger_worker, "Query %d: Acción: LEER - Dirección Física: %p - Valor: %s", query_id, dir_fisica, valor_log);
 
         bytes_leidos += bytes_a_leer;
         pagina->bit_uso = 1;
@@ -634,6 +716,9 @@ t_pagina* obtener_pte_y_manejar_page_fault(char* file_tag_str, int numero_pagina
 
     // 5. Actualizar bits para LRU/CLOCK
     pagina->bit_uso = 1; 
+    //Actualizamos el tiempo del frame donde está la página
+    int frame = pagina->frame_donde_esta;
+    lru_tiempos[frame] = ++lru_contador;
     
     return pagina;
 }
@@ -721,9 +806,22 @@ int ejecutar_algoritmo_reemplazo(int query_id, char* file_nuevo, char* tag_nuevo
     } 
    
     else if (strcmp(algoritmo, "LRU") == 0) {
-      
-        log_error(logger_worker, "Algoritmo LRU no implementado. Usar CLOCK-M.");
-        frame_victima = 0; // Fallback
+        
+        // Buscamos el frame con el valor de lru_tiempos MÁS CHICO (el más antiguo)
+        int tiempo_mas_viejo = -1;
+        
+        for (int i = 0; i < administrador_memoria->cant_frames_total; i++) {
+            // Solo revisamos frames ocupados (aunque en teoría están todos llenos si entramos acá)
+            if (!administrador_memoria->tabla_de_frames[i].esta_libre) {
+                
+                // Si es el primero que revisamos o encontramos uno más viejo
+                if (frame_victima == -1 || lru_tiempos[i] < tiempo_mas_viejo) {
+                    tiempo_mas_viejo = lru_tiempos[i];
+                    frame_victima = i;
+                }
+            }
+        }
+        log_info(logger_worker, "LRU: Seleccionado Frame %d (Tiempo: %d)", frame_victima, tiempo_mas_viejo);
     }
 
     t_pagina* pagina_victima = administrador_memoria->tabla_de_frames[frame_victima].pagina_asignada;
