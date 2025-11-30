@@ -114,10 +114,6 @@ void procesar_operacion_worker(int fd_worker)
         if (op == -1) {
             return; // Worker desconectado
         }
-
-        // ¡OJO! NO leemos query_id acá, porque CREATE/TRUNCATE no lo mandan al inicio.
-        // Lo leemos solo dentro de los cases que sí lo mandan (como PEDIR_BLOQUE).
-
         switch (op) {
             case OP_CREATE: {
                 // Worker manda: [LFN][FILE] [LT][TAG]
@@ -181,8 +177,10 @@ void procesar_operacion_worker(int fd_worker)
                         send(fd_worker, &resp, sizeof(int), 0);
                     }
                 }
-                if(f_orig) free(f_orig); if(t_orig) free(t_orig);
-                if(f_dest) free(f_dest); if(t_dest) free(t_dest);
+                if(f_orig) free(f_orig); 
+                if(t_orig) free(t_orig);
+                if(f_dest) free(f_dest); 
+                if(t_dest) free(t_dest);
                 break;
             }
 
@@ -197,7 +195,8 @@ void procesar_operacion_worker(int fd_worker)
                     int resp = RESP_OK;
                     send(fd_worker, &resp, sizeof(int), 0);
                 }
-                if(file) free(file); if(tag) free(tag);
+                if(file) free(file); 
+                if(tag) free(tag);
                 break;
             }
 
@@ -217,7 +216,8 @@ void procesar_operacion_worker(int fd_worker)
                     }
                     
                 }
-                if(file) free(file); if(tag) free(tag);
+                if(file) free(file); 
+                if(tag) free(tag);
                 break;
             }
 
@@ -303,8 +303,6 @@ void procesar_operacion_worker(int fd_worker)
 
             default:
                 log_warning(logger_storage, "OpCode desconocido: %d", op);
-                // Consumir algo para no loopar infinito si quedó basura?
-                // En realidad, si el protocolo está bien, no deberíamos caer acá.
                 break;
         }
     }

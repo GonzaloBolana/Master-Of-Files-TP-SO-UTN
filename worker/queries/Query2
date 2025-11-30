@@ -1,0 +1,6 @@
+CREATE saludo:txt
+TRUNCATE saludo:txt 16
+WRITE saludo:txt 0 APROBAMOS
+READ saludo:txt 0 9
+COMMIT saludo:txt
+END

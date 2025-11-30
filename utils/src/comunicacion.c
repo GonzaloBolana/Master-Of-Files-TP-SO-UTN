@@ -171,18 +171,25 @@ int crear_conexion(char *ip, char* puerto, t_log *logger)
 	int addrinfoRet = getaddrinfo(ip, puerto, &hints, &server_info);
 	if (addrinfoRet != 0) {
 		log_error(logger, "ERROR en la funcion getaddrinfo.");
+		return -1;
 	}
 	// Creamos el socket.
 	int socket_cliente = socket(server_info->ai_family, server_info->ai_socktype, server_info->ai_protocol);
 	if (socket_cliente == -1) {
 		log_error(logger, "ERROR en la funcion socket.");
+		freeaddrinfo(server_info);
+        return -1;
 	}
 	// Conectamos el socket
 	int connectRet = connect(socket_cliente, server_info->ai_addr, server_info->ai_addrlen);
 	if(connectRet == -1)
 	{
 	log_error(logger,"ERROR en la funcion connect.");
+	freeaddrinfo(server_info);
+	close(socket_cliente);
+	return -1;
 	}
+
 	freeaddrinfo(server_info);
 
 	return socket_cliente;
