@@ -271,6 +271,10 @@ void* forward_worker_to_query(void* arg) {
     if (op == WORKER_DATO_LECTURA) // (Asumimos un op_code para READ)
         {
             char* msg = recibir_mensaje(worker_fd, logger_master); // Recibimos el mensaje (sin op_code)
+            if (msg == NULL) {
+            log_error(logger_master, "Error al recibir datos de lectura del Worker (retornó NULL).");
+            break; // Tratamos esto como desconexión/error del worker
+            }
             log_info(logger_master, "## Se envía un mensaje de lectura de la Query %d en el Worker %d al Query Control", query_id, worker_id);
             enviar_mensaje(msg, query_fd); // Reenviar mensajes intermedios (ej: READ)
             free(msg);
@@ -289,6 +293,17 @@ else if (op == WORKER_FIN_OK) // (Asumimos un op_code para FIN)
             query->pc = pc_recibido; // <-- Actualizamos el PC
             desalojada = true;
             break;
+        }
+        else if (op == WORKER_ERROR) 
+        {
+            log_error(logger_master, "## Finaliza la query %d en el Worker %d por ERROR", query_id, worker_id);
+            
+            // Avisamos al Query Control para que termine y no se quede colgado
+            enviar_mensaje("FINALIZADA:ERROR", query_fd); 
+            
+            log_info(logger_master, "## Se desconecta un Query Control. Se finaliza la Query %d con ERROR.", query_id);
+            
+            break; // Salimos del while para liberar al Worker
         }
 
     }

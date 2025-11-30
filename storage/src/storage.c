@@ -126,13 +126,18 @@ void procesar_operacion_worker(int fd_worker)
                 
                 if (file && tag) {
                     log_info(logger_storage, "Operación: CREATE %s:%s", file, tag);
-                    crear_file_tag(file, tag);
-                    
-                    int resp = RESP_OK; 
-                    send(fd_worker, &resp, sizeof(int), 0);
+                    if (crear_file_tag(file, tag) == 0) {
+                        int resp = RESP_OK; 
+                        send(fd_worker, &resp, sizeof(int), 0);
+                    } else {
+                        int resp = -1; 
+                        send(fd_worker, &resp, sizeof(int), 0);
+                    }
+
                 } else {
                     log_error(logger_storage, "Error recibiendo datos de CREATE");
                 }
+                
                 if(file) free(file); 
                 if(tag) free(tag);
                 break;
@@ -167,10 +172,14 @@ void procesar_operacion_worker(int fd_worker)
 
                 if (f_orig && t_orig && f_dest && t_dest) {
                     log_info(logger_storage, "Operación: TAG %s:%s -> %s:%s", f_orig, t_orig, f_dest, t_dest);
-                    crear_tag(f_orig, t_orig, t_dest); // Asumiendo que crear_tag maneja el destino correctamente
                     
-                    int resp = RESP_OK;
-                    send(fd_worker, &resp, sizeof(int), 0);
+                    if (crear_tag(f_orig, t_orig, t_dest) == 0) {
+                        int resp = RESP_OK;
+                        send(fd_worker, &resp, sizeof(int), 0);
+                    } else {
+                        int resp = -1; // RESP_ERROR
+                        send(fd_worker, &resp, sizeof(int), 0);
+                    }
                 }
                 if(f_orig) free(f_orig); if(t_orig) free(t_orig);
                 if(f_dest) free(f_dest); if(t_dest) free(t_dest);
@@ -198,10 +207,15 @@ void procesar_operacion_worker(int fd_worker)
 
                 if (file && tag) {
                     log_info(logger_storage, "Operación: COMMIT %s:%s", file, tag);
-                    marcar_commit(file, tag);
+                    if (marcar_commit(file, tag) == 0) {
+                        int resp = RESP_OK;
+                        send(fd_worker, &resp, sizeof(int), 0);
+                    } else {
+                        // Si falló, avisamos al Worker con un error
+                        int resp = -1;
+                        send(fd_worker, &resp, sizeof(int), 0);
+                    }
                     
-                    int resp = RESP_OK;
-                    send(fd_worker, &resp, sizeof(int), 0);
                 }
                 if(file) free(file); if(tag) free(tag);
                 break;
@@ -235,15 +249,17 @@ void procesar_operacion_worker(int fd_worker)
                             free(datos);
                         } else {
                              // Si falla, enviar ceros
-                             void* vacio = calloc(1, block_size);
-                             send(fd_worker, vacio, block_size, 0);
-                             free(vacio);
+                             close(fd_worker);
+                             free(file);
+                             if(filetag) free(filetag);
+                             return;
                         }
                     } else {
                          // Error de formato
-                         void* vacio = calloc(1, block_size);
-                         send(fd_worker, vacio, block_size, 0);
-                         free(vacio);
+                         close(fd_worker);
+                         free(file);
+                         if(filetag) free(filetag);
+                         return;
                     }
                     free(file);
                 }
@@ -269,7 +285,14 @@ void procesar_operacion_worker(int fd_worker)
                     
                     if(tag) {
                         *tag = '\0'; tag++;
-                        escribir_bloque_logico(file, tag, nro_pag, datos);
+                        if (escribir_bloque_logico(file, tag, nro_pag, datos) != 0) {          
+                            log_error(logger_storage, "Error crítico: Escritura rechazada en %s:%s", file, tag);
+                            close(fd_worker);
+                            free(file);
+                            if(filetag) free(filetag);
+                            free(datos);
+                            return; 
+                        }
                     }
                     free(file);
                 }

@@ -61,17 +61,12 @@ void mkdir_recursive(const char *path);
 
 
 void storage_fs_init(char* punto_montaje, t_log* logger);
-void crear_tag(char* file_origen, char* tag_origen, char* tag_dest);
-void eliminar_tag(char* nombre_file, char* tag);
-void marcar_commit(char* nombre_file, char* tag);
+int crear_tag(char* f_orig, char* t_orig, char* t_dest);
+int marcar_commit(char* file, char* tag);
 void* leer_bloque_logico(char* nombre_file, char* tag, int nro_pag);
 int reservar_bloque_libre();
-void escribir_bloque_logico(char* nombre_file, char* tag, int nro_pag, void* datos);
+int escribir_bloque_logico(char* nombre_file, char* tag, int nro_pag, void* datos);
 
-
-void crear_tag(char* f_orig, char* t_orig, char* t_dest);
-void eliminar_tag(char* file, char* tag);
-void marcar_commit(char* file, char* tag);
 
 void aplicar_retardo_operacion();
 void aplicar_retardo_acceso_bloque();

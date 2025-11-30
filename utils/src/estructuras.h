@@ -38,6 +38,7 @@ typedef enum
     // --- Del Storage al Worker (Respuestas) ---
     RESP_OK,
     RESP_ERROR,
+    WORKER_ERROR,
 
 
 } op_code;

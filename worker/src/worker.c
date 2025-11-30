@@ -19,6 +19,7 @@ char* path_queries;
 
 int* lru_tiempos = NULL;
 int lru_contador = 0;
+int abortar_query_actual = 0;
 
 bool hay_mensaje_en_socket(int socket_fd);
 void memoria_flush_all(int query_id);
@@ -195,10 +196,18 @@ t_list* leer_script_del_disco(char* nombre_archivo) {
 
 void ejecutar_instrucciones(t_list* instrucciones, int socket_master, int query_id, int pc_inicial)
 {
+    abortar_query_actual = 0;
     log_info(logger_worker, "## Query %d: Se recibe la Query. El path de operaciones es: %s", query_id, path_queries);
     for (int pc = pc_inicial; pc < instrucciones->elements_count; pc++)
     {
-  
+        if (abortar_query_actual) {
+            log_error(logger_worker, "Cortando ejecución de instrucciones por error previo.");
+            
+            op_code err = WORKER_ERROR; 
+            send(socket_master, &err, sizeof(op_code), 0);
+            
+            break; 
+        }
         if (hay_mensaje_en_socket(socket_master)) {
             op_code opcode;
             recv(socket_master, &opcode, sizeof(op_code), 0);
@@ -243,8 +252,15 @@ void ejecutar_instrucciones(t_list* instrucciones, int socket_master, int query_
 
             int resp;
             recv(fd_storage, &resp, sizeof(int), 0);
-            if (resp != RESP_OK)
+            if (resp != RESP_OK){
                 log_error(logger_worker, "CREATE falló en Storage");
+                abortar_query_actual = 1;
+            
+                op_code err = WORKER_ERROR;
+                send(socket_master, &err, sizeof(op_code), 0);
+                
+                break;
+                }
         }
 
         else if (strcmp(inst, "TRUNCATE") == 0)
@@ -267,7 +283,17 @@ void ejecutar_instrucciones(t_list* instrucciones, int socket_master, int query_
             send(fd_storage, &new_size, sizeof(size_t), 0);
 
             int resp;
-            recv(fd_storage, &resp, sizeof(int), 0);
+            if (recv(fd_storage, &resp, sizeof(int), 0) <= 0 || resp != RESP_OK) {
+                log_error(logger_worker, "TRUNCATE falló en Storage.");
+                
+                abortar_query_actual = 1;
+
+                // AVISAR AL MASTER ANTES DE SALIR
+                op_code err = WORKER_ERROR;
+                send(socket_master, &err, sizeof(op_code), 0);
+
+                break; // CORTAR EJECUCIÓN
+            }
         }
 
 
@@ -313,7 +339,15 @@ void ejecutar_instrucciones(t_list* instrucciones, int socket_master, int query_
             int size = atoi(strtok(NULL, " "));
 
             void* data = memoria_leer_bytes(filetag, dir, size, query_id);
-
+            if (data == NULL) {
+                log_error(logger_worker, "Falló lectura (Data NULL). Avisando al Master.");
+                abortar_query_actual = 1;
+                
+                op_code err = WORKER_ERROR; 
+                send(socket_master, &err, sizeof(op_code), 0);
+                
+                break;
+            }
             op_code r = WORKER_DATO_LECTURA;
             send(socket_master, &r, sizeof(op_code), 0);
             enviar_mensaje(data, socket_master);
@@ -351,8 +385,15 @@ void ejecutar_instrucciones(t_list* instrucciones, int socket_master, int query_
 
             int resp;
             recv(fd_storage, &resp, sizeof(int), 0); // Esperar OK/ERROR
-            if (resp != RESP_OK)
-                log_error(logger_worker, "COMMIT falló en Storage");
+            if (resp != RESP_OK){
+                log_error(logger_worker, "CREATE falló en Storage");
+                abortar_query_actual = 1;
+                
+                op_code err = WORKER_ERROR;
+                send(socket_master, &err, sizeof(op_code), 0);
+                
+                break;
+                }
         }
 
         else if (strcmp(inst, "DELETE") == 0)
@@ -381,8 +422,15 @@ void ejecutar_instrucciones(t_list* instrucciones, int socket_master, int query_
 
             int resp;
             recv(fd_storage, &resp, sizeof(int), 0); // Esperar OK/ERROR
-            if (resp != RESP_OK)
+            if (resp != RESP_OK){
                 log_error(logger_worker, "DELETE falló en Storage");
+                abortar_query_actual = 1;
+                
+                op_code err = WORKER_ERROR;
+                send(socket_master, &err, sizeof(op_code), 0);
+                
+                break;
+                }
         }
 
         else if (strcmp(inst, "TAG") == 0)
@@ -423,8 +471,15 @@ void ejecutar_instrucciones(t_list* instrucciones, int socket_master, int query_
 
             int resp;
             recv(fd_storage, &resp, sizeof(int), 0); // Esperar OK/ERROR
-             if (resp != RESP_OK)
+             if (resp != RESP_OK){
                 log_error(logger_worker, "TAG falló en Storage");
+                abortar_query_actual = 1;
+                
+                op_code err = WORKER_ERROR;
+                send(socket_master, &err, sizeof(op_code), 0);
+                
+                break;
+                }
         }
     
         else if (strcmp(inst, "END") == 0)
@@ -618,6 +673,12 @@ void* memoria_leer_bytes(char* file_tag, int dir_logica, int tamanio, int query_
 
         // 1. Obtener la Página (PTE) y manejar Page Fault si es necesario
         t_pagina* pagina = obtener_pte_y_manejar_page_fault(file_tag, nro_pagina, query_id);
+
+        if (pagina == NULL || abortar_query_actual) {
+            log_error(logger_worker, "Cancelando lectura de memoria por error previo.");
+            free(buffer);
+            return NULL; // Salimos antes de que explote el memcpy
+        }
         
         // 2. Calcular cuánto leer de este frame
         int bytes_a_leer = tam_pag - desplazamiento;
@@ -708,6 +769,10 @@ t_pagina* obtener_pte_y_manejar_page_fault(char* file_tag_str, int numero_pagina
         free(temp);
 
         atender_page_fault(pagina, file_tag_str, query_id);
+        
+        if (abortar_query_actual) {
+            return NULL; 
+        }
     }
     
     // 4. APLICAR RETARDO DE MEMORIA (por cada acceso)
@@ -741,6 +806,7 @@ void atender_page_fault(t_pagina* pagina_pte, char* file_tag_str, int query_id) 
     
     // 3. Traer la página del Storage
     void* datos_del_storage = leer_pagina_de_storage(file_tag_str, pagina_pte->numero_pagina, query_id);
+    if (abortar_query_actual || datos_del_storage == NULL) {return;}
     
     // 4. Cargar los datos en el frame de memoria
     void* direccion_frame = administrador_memoria->memoria_principal + (frame_libre * administrador_memoria->tam_pagina);
@@ -870,8 +936,15 @@ void* leer_pagina_de_storage(char* file_tag, int nro_pagina, int query_id) {
 
     
     void* datos = malloc(block_size);
-    recv(fd_storage, datos, block_size, MSG_WAITALL);
-    
+
+    int bytes_recibidos = recv(fd_storage, datos, block_size, MSG_WAITALL);
+    if (bytes_recibidos <= 0) {
+        log_error(logger_worker, "Error crítico Storage.");
+        free(datos);
+        abortar_query_actual = 1;
+        return NULL;
+    }
+
     return datos;
 }
 

@@ -143,17 +143,25 @@ int crear_file_tag(const char* nombre_file, const char* tag) {
     aplicar_retardo_operacion();
     char path[PATH_MAX];
     snprintf(path, PATH_MAX, "%s/%s/%s", path_files, nombre_file, tag);
+
+    if (access(path, F_OK) == 0) {
+        log_error(logger_storage, "Error: El archivo %s:%s ya existe", nombre_file, tag);
+        return -1;
+    }
+
     mkdir_recursive(path); // Crea la carpeta del Tag
     
     char meta[PATH_MAX]; snprintf(meta, PATH_MAX, "%s/metadata.config", path);
     FILE* f = fopen(meta, "w");
-    fprintf(f, "TAMAÑO=0\nESTADO=WORK_IN_PROGRESS\nBLOCKS=[]\n");
-    fclose(f);
+    if (f) {
+        fprintf(f, "TAMAÑO=0\nESTADO=WORK_IN_PROGRESS\nBLOCKS=[]\n");
+        fclose(f);
+    }
     
     char logic[PATH_MAX]; snprintf(logic, PATH_MAX, "%s/logical_blocks", path);
     mkdir_recursive(logic); // Crea carpeta logical_blocks
     
-    log_info(logger_storage, "##0 - File Creado %s:%s", nombre_file, tag);
+    log_info(logger_storage, "## - File Creado %s:%s", nombre_file, tag);
     return 0;
 }
 
@@ -228,17 +236,36 @@ int truncar_file_tag(const char* nombre_file, const char* tag, size_t new_size, 
     // Limpieza
     config_destroy(cfg);
     free(nueva_lista);
-    // (commons limpia bloques_str al destruir config o hay que liberarlo, depende la versión, 
-    // pero config_destroy suele encargarse de sus estructuras internas)
 
     log_info(logger_storage, "##%d - File Truncado %s:%s - Tam: %ld", q_id, nombre_file, tag, new_size);
     return 0;
 }
 
 // 4. ESCRIBIR BLOQUE 
-void escribir_bloque_logico(char* nombre_file, char* tag, int nro_pag, void* datos) {
+int escribir_bloque_logico(char* nombre_file, char* tag, int nro_pag, void* datos) {
     aplicar_retardo_acceso_bloque();
+
+    //VALIDACIÓN DE COMMIT
+    char path_meta_check[PATH_MAX]; 
+    snprintf(path_meta_check, PATH_MAX, "%s/%s/%s/metadata.config", path_files, nombre_file, tag);
     
+    t_config* cfg_check = config_create(path_meta_check);
+    
+    // Si no existe el config, algo raro pasa (archivo no existe), devolvemos error
+    if (!cfg_check) {
+        log_error(logger_storage, "Error WRITE: No existe metadata para %s:%s", nombre_file, tag);
+        return -1;
+    }
+
+    char* estado = config_get_string_value(cfg_check, "ESTADO");
+    // Si dice COMMITED, prohibimos escribir
+    if (estado && strcmp(estado, "COMMITED") == 0) {
+        log_error(logger_storage, "Error WRITE: El archivo %s:%s está COMMITED y no se puede modificar", nombre_file, tag);
+        config_destroy(cfg_check);
+        return -1;
+    }
+    config_destroy(cfg_check);
+
     // 1. Reservar Físico
     int libre = -1;
     pthread_mutex_lock(&mutex_bitmap);
@@ -253,9 +280,9 @@ void escribir_bloque_logico(char* nombre_file, char* tag, int nro_pag, void* dat
     
     if(libre == -1) {
         log_error(logger_storage, "SIN ESPACIO EN DISCO");
-        return;
+        return -1;
     }
-    log_info(logger_storage, "##0 - Bloque Físico Reservado - Número de Bloque: %d", libre);
+    log_info(logger_storage, "## - Bloque Físico Reservado - Número de Bloque: %d", libre);
 
     // 2. Escribir DATOS
     char p_phys[PATH_MAX]; snprintf(p_phys, PATH_MAX, "%s/block%04d.dat", path_physical, libre);
@@ -303,13 +330,33 @@ void escribir_bloque_logico(char* nombre_file, char* tag, int nro_pag, void* dat
         free(nueva_lista);
     }
     
-    log_info(logger_storage, "##0 - Bloque Lógico Escrito %s:%s - Número de Bloque: %d", 
+    log_info(logger_storage, "## - Bloque Lógico Escrito %s:%s - Número de Bloque: %d", 
              nombre_file, tag, nro_pag);
+
+    return 0;
 }
 
 // 5. LEER BLOQUE
 void* leer_bloque_logico(char* nombre_file, char* tag, int nro_pag) {
     aplicar_retardo_acceso_bloque();
+
+    char path_meta[PATH_MAX]; 
+    snprintf(path_meta, PATH_MAX, "%s/%s/%s/metadata.config", path_files, nombre_file, tag);
+
+    t_config* cfg = config_create(path_meta);
+    if (cfg) {
+        int tam = config_get_int_value(cfg, "TAMAÑO");
+        int max_bloques = (tam + block_size - 1) / block_size;
+        config_destroy(cfg);
+
+        if (nro_pag >= max_bloques) {
+            log_error(logger_storage, "Error READ: Pagina %d fuera de limite (Max %d)", nro_pag, max_bloques);
+            return NULL; // Devolvemos NULL para indicar error
+        }
+    } else {
+        return NULL; // No existe archivo
+    }
+
     void* buf = calloc(1, block_size);
     char p[PATH_MAX]; 
     snprintf(p, PATH_MAX, "%s/%s/%s/logical_blocks/%d.dat", path_files, nombre_file, tag, nro_pag);
@@ -319,11 +366,11 @@ void* leer_bloque_logico(char* nombre_file, char* tag, int nro_pag) {
         fread(buf, 1, block_size, f);
         fclose(f);
     }
-    log_info(logger_storage, "##0 - Bloque Lógico Leído %s:%s - Número de Bloque: %d", nombre_file, tag, nro_pag);
+    log_info(logger_storage, "## - Bloque Lógico Leído %s:%s - Número de Bloque: %d", nombre_file, tag, nro_pag);
     return buf;
 }
 
-void crear_tag(char* f_orig, char* t_orig, char* t_dest) {
+int crear_tag(char* f_orig, char* t_orig, char* t_dest) {
     aplicar_retardo_operacion();
     
     char path_src[PATH_MAX];
@@ -331,11 +378,16 @@ void crear_tag(char* f_orig, char* t_orig, char* t_dest) {
     
     char path_dst[PATH_MAX];
     snprintf(path_dst, PATH_MAX, "%s/%s/%s", path_files, f_orig, t_dest);
+    
+    if (access(path_dst, F_OK) == 0) {
+        log_error(logger_storage, "Error TAG: Destino %s:%s ya existe", f_orig, t_dest);
+        return -1;
+    }
 
     // Verificar origen
     if (access(path_src, F_OK) == -1) {
-        log_error(logger_storage, "Crear Tag: Origen no existe %s:%s", f_orig, t_orig);
-        return;
+        log_error(logger_storage, "Error TAG: Origen no existe");
+        return -1;
     }
     
     // Crear estructura destino
@@ -382,7 +434,7 @@ void crear_tag(char* f_orig, char* t_orig, char* t_dest) {
         closedir(d);
     }
 
-    log_info(logger_storage, "##0 - Tag creado %s:%s", f_orig, t_dest);
+    log_info(logger_storage, "## - Tag creado %s:%s", f_orig, t_dest);
 }
 
 void eliminar_tag(char* nombre_file, char* tag) {
@@ -419,9 +471,9 @@ void eliminar_tag(char* nombre_file, char* tag) {
     // 3. Borrar carpeta del tag
     rmdir(path_tag);
 
-    log_info(logger_storage, "##0 - Tag Eliminado %s:%s", nombre_file, tag);
+    log_info(logger_storage, "## - Tag Eliminado %s:%s", nombre_file, tag);
 }
-void marcar_commit(char* nombre_file, char* tag) {
+int marcar_commit(char* nombre_file, char* tag) {
     aplicar_retardo_operacion();
     char path_tag[PATH_MAX];
     snprintf(path_tag, PATH_MAX, "%s/%s/%s", path_files, nombre_file, tag);
@@ -429,7 +481,7 @@ void marcar_commit(char* nombre_file, char* tag) {
 
     if (access(path_meta, F_OK) == -1) {
         log_error(logger_storage, "Commit: No existe %s:%s", nombre_file, tag);
-        return;
+        return -1;
     }
 
     // 1. Recorremos los bloques lógicos
@@ -478,7 +530,7 @@ void marcar_commit(char* nombre_file, char* tag) {
                     // 2. Creamos link al bloque físico VIEJO (el que ya tenía el hash)
                     link(p_fisico_viejo, p_log);
 
-                    log_info(logger_storage, "##0 - Deduplicación: %s:%s Bloque Lógico %s se reasigna a %s", 
+                    log_info(logger_storage, "## - Deduplicación: %s:%s Bloque Lógico %s se reasigna a %s", 
                              nombre_file, tag, ent->d_name, block_existente_nombre);
                 } 
                 else {
@@ -508,15 +560,25 @@ void marcar_commit(char* nombre_file, char* tag) {
         }
         closedir(d);
     }
+    else {
+        log_error(logger_storage, "Commit: Error abriendo carpeta logical_blocks");
+        return -1; 
+    }
 
     // Guardamos cambios en el archivo de hashes
-    config_save(blocks_hash_config);
+    if (blocks_hash_config) config_save(blocks_hash_config);
 
     // Actualizamos Metadata a COMMITED
     t_config* cfg = config_create(path_meta);
-    config_set_value(cfg, "ESTADO", "COMMITED");
-    config_save(cfg);
-    config_destroy(cfg);
+    if (cfg) {
+        config_set_value(cfg, "ESTADO", "COMMITED");
+        config_save(cfg);
+        config_destroy(cfg);
+    } else {
+        log_error(logger_storage, "Commit: No se pudo actualizar metadata");
+        return -1; 
+    }
     
-    log_info(logger_storage, "##0 - Commit de File:Tag %s:%s", nombre_file, tag);
+    log_info(logger_storage, "## - Commit de File:Tag %s:%s", nombre_file, tag);
+    return 0;
 }
