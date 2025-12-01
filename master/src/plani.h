@@ -1,12 +1,20 @@
 #ifndef PLANI_H
 #define PLANI_H
 
+#include <../../utils/src/comunicacion.h>
 #include <commons/collections/list.h>
 #include <pthread.h>
 #include <stdbool.h>
 #include <commons/log.h>
-#include <../../utils/src/comunicacion.h>
+#include <commons/config.h>
 #include <semaphore.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <signal.h>
+#include <unistd.h>
+#include <sys/socket.h>
+#include <arpa/inet.h>
 
 #define MAX_WORKERS 32
 
@@ -41,9 +49,6 @@ typedef struct forward_args {
     int idx_worker;
     query_t* query;
 } forward_args;
-
-
-
 
 extern t_log* logger_master;
 extern t_worker_entry workers[MAX_WORKERS];

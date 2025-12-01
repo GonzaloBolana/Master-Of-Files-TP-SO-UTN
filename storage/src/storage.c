@@ -68,7 +68,6 @@ while (1) {
                  worker_id, workers_connected);
         pthread_mutex_unlock(&mutex_workers_count);
 
-        // Lanzamos hilo
         pthread_t thread_id;
         t_worker_info* info = malloc(sizeof(t_worker_info));
         info->fd = fd_worker;
@@ -94,7 +93,6 @@ char* recibir_cadena_del_worker(int socket_fd) {
     int size;
     if (recv(socket_fd, &size, sizeof(int), MSG_WAITALL) <= 0) return NULL;
     
-    // Validación básica
     if (size < 0 || size > 1024) return NULL; 
 
     char* buffer = malloc(size + 1);
@@ -112,11 +110,10 @@ void procesar_operacion_worker(int fd_worker)
         // 1. Recibir SOLO el OpCode primero
         op_code op = recibir_operacion(fd_worker);
         if (op == -1) {
-            return; // Worker desconectado
+            return; 
         }
         switch (op) {
             case OP_CREATE: {
-                // Worker manda: [LFN][FILE] [LT][TAG]
                 char* file = recibir_cadena_del_worker(fd_worker);
                 char* tag = recibir_cadena_del_worker(fd_worker);
                 
@@ -149,7 +146,7 @@ void procesar_operacion_worker(int fd_worker)
 
                 if (file && tag) {
                     log_info(logger_storage, "Operación: TRUNCATE %s:%s -> %ld bytes", file, tag, nuevo_tam);
-                    truncar_file_tag(file, tag, nuevo_tam, 0); // 0 porque no tenemos query_id
+                    truncar_file_tag(file, tag, nuevo_tam, 0); 
                     
                     int resp = RESP_OK;
                     send(fd_worker, &resp, sizeof(int), 0);

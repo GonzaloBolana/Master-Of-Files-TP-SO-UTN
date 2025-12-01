@@ -1,11 +1,7 @@
-#include <../../utils/src/comunicacion.h>
-#include <pthread.h>
-#include <semaphore.h>
-#include <signal.h>
-#include <plani.h>
+#include "plani.h"
 
 
-t_log* logger_master; //Chequear bien el tema de los extenr logger y config. Porque globalmente no me funciono con logger y config.
+t_log* logger_master; 
 t_config* config_master;
 void worker_conexion(int cliente_fd);
 void query_conexion(int cliente_fd);
@@ -13,7 +9,7 @@ void* forward_worker_to_query(void* arg);
 
 
 pthread_mutex_t mutex_workers = PTHREAD_MUTEX_INITIALIZER; 
-bool worker_libre = true; // Aunque worker_libre se recomienda eliminar
+bool worker_libre = true; 
 int next_query_id = 0;
 
 
@@ -23,7 +19,7 @@ static int query_id_global = 0; // contador de querys
 pthread_mutex_t mutex_cola = PTHREAD_MUTEX_INITIALIZER;
 sem_t sem_queries_ready;
 sem_t sem_workers_libres;
-t_list* cola_ready; // En plani.h esta definida como extern query_t* cola_ready[100], esta repitiendo variable
+t_list* cola_ready; 
 
 
 int main(int argc, char* argv[])
@@ -34,6 +30,7 @@ int main(int argc, char* argv[])
     signal(SIGPIPE, SIG_IGN);
     // inicializar tabla workers
     for (int i = 0; i < MAX_WORKERS; i++) { workers[i].fd = -1; workers[i].worker_id = -1; workers[i].ocupado = false; }
+    
     logger_master = iniciar_logger("Master.log", "MASTER-LOG", 1, LOG_LEVEL_INFO);
     log_info(logger_master, "MASTER-LOG Inicializado");
     config_master = iniciar_config(archivo_config);
@@ -43,49 +40,43 @@ int main(int argc, char* argv[])
     if (algoritmo_planificacion == NULL) {
     log_error(logger_master, "No se pudo leer ALGORITMO_PLANIFICACION del config.");
     exit(EXIT_FAILURE);
-}
+    }
     tiempo_aging = config_get_int_value(config_master, "TIEMPO_AGING");
    
     int server_master = iniciar_servidor(puerto_escucha, logger_master);
-    if(server_master != -1)
-    {
-        log_info(logger_master,"Esperando a que se conecten clientes...");
-        //esperar_cliente(server_master, logger_master);
+    
+    if(server_master != -1){log_info(logger_master,"Esperando a que se conecten clientes...");}
+    
+    cola_ready=list_create();
+    if(sem_init(&sem_queries_ready, 0,0) !=0){
+        log_error(logger_master, "Error inicializando semáforo del planificador");
+        exit(EXIT_FAILURE);
     }
-    //iniciar cola READY
-      cola_ready=list_create();
-if(sem_init(&sem_queries_ready, 0,0) !=0){
-    log_error(logger_master, "Error inicializando semáforo del planificador");
-    exit(EXIT_FAILURE);
-}
-if(sem_init(&sem_workers_libres, 0, 0) != 0) { 
-    log_error(logger_master, "Error inicializando semáforo de workers");
-    exit(EXIT_FAILURE);
-}
-//1. Seleccion del algoritmo de planificación. Ahora si que tomamos el archivo config lo que dice y no forzamos uno o el otro.
-pthread_t hilo_plani;
 
-if (strcmp(algoritmo_planificacion, "FIFO") == 0) 
-{
-    log_info(logger_master, "Iniciando planificador FIFO...");
-    if (pthread_create(&hilo_plani, NULL, planificador_fifo, NULL) != 0) {
-        log_error(logger_master, "Error creando hilo planificador FIFO");
+    if(sem_init(&sem_workers_libres, 0, 0) != 0) { 
+        log_error(logger_master, "Error inicializando semáforo de workers");
         exit(EXIT_FAILURE);
     }
-}
-else if (strcmp(algoritmo_planificacion, "PRIORIDADES") == 0) 
-{
-    log_info(logger_master, "Iniciando planificador por PRIORIDADES con AGING...");
-    if (pthread_create(&hilo_plani, NULL, planificador_prioridades_aging, NULL) != 0) {
-        log_error(logger_master, "Error creando hilo planificador de PRIORIDADES");
+
+    pthread_t hilo_plani;
+
+    if (strcmp(algoritmo_planificacion, "FIFO") == 0) 
+    {
+        log_info(logger_master, "Iniciando planificador FIFO...");
+        if (pthread_create(&hilo_plani, NULL, planificador_fifo, NULL) != 0) {
+            log_error(logger_master, "Error creando hilo planificador FIFO");
+            exit(EXIT_FAILURE);
+        }
+    }else if (strcmp(algoritmo_planificacion, "PRIORIDADES") == 0) {
+        log_info(logger_master, "Iniciando planificador por PRIORIDADES con AGING...");
+        if (pthread_create(&hilo_plani, NULL, planificador_prioridades_aging, NULL) != 0) {
+            log_error(logger_master, "Error creando hilo planificador de PRIORIDADES");
+            exit(EXIT_FAILURE);
+        }
+    }else {
+        log_error(logger_master, "Algoritmo de planificación desconocido: %s", algoritmo_planificacion);
         exit(EXIT_FAILURE);
     }
-}
-else 
-{
-    log_error(logger_master, "Algoritmo de planificación desconocido: %s", algoritmo_planificacion);
-    exit(EXIT_FAILURE);
-}
     //WHILE PRICIPAL
     while (1)
     {
@@ -246,7 +237,7 @@ void* forward_worker_to_query(void* arg) {
     bool error_desconexion = false;
 
     while (1) {
-    op_code op;
+        op_code op;
         if (recv(worker_fd, &op, sizeof(op_code), MSG_WAITALL) <= 0) {
             pthread_mutex_lock(&mutex_workers);
 
@@ -268,42 +259,38 @@ void* forward_worker_to_query(void* arg) {
             break;
         }
 
-    if (op == WORKER_DATO_LECTURA) // (Asumimos un op_code para READ)
+        if (op == WORKER_DATO_LECTURA) 
         {
-            char* msg = recibir_mensaje(worker_fd, logger_master); // Recibimos el mensaje (sin op_code)
+            char* msg = recibir_mensaje(worker_fd, logger_master); 
             if (msg == NULL) {
-            log_error(logger_master, "Error al recibir datos de lectura del Worker (retornó NULL).");
-            break; // Tratamos esto como desconexión/error del worker
+                log_error(logger_master, "Error al recibir datos de lectura del Worker (retornó NULL).");
+                break; 
             }
             log_info(logger_master, "## Se envía un mensaje de lectura de la Query %d en el Worker %d al Query Control", query_id, worker_id);
-            enviar_mensaje(msg, query_fd); // Reenviar mensajes intermedios (ej: READ)
+            enviar_mensaje(msg, query_fd); 
             free(msg);
-        }
-else if (op == WORKER_FIN_OK) // (Asumimos un op_code para FIN)
+        }else if (op == WORKER_FIN_OK) 
         {
             log_info(logger_master, "## Se terminó la Query %d en el Worker %d", query_id, worker_id);
             enviar_mensaje("FINALIZADA:OK", query_fd); 
             log_info(logger_master, "## Se desconecta un Query Control. Se finaliza la Query %d con prioridad %d. Nivel multiprocesamiento %d",query_id, query->prioridad, workers_count);
             break;
-        }
-        else if (op == WORKER_DESALOJADO_PC) // (Asumimos un op_code para DESALOJO)
+        }else if (op == WORKER_DESALOJADO_PC) 
         {
             int pc_recibido;
             recv(worker_fd, &pc_recibido, sizeof(int), MSG_WAITALL);
-            query->pc = pc_recibido; // <-- Actualizamos el PC
+            query->pc = pc_recibido; 
             desalojada = true;
             break;
-        }
-        else if (op == WORKER_ERROR) 
+        }else if (op == WORKER_ERROR) 
         {
             log_error(logger_master, "## Finaliza la query %d en el Worker %d por ERROR", query_id, worker_id);
             
-            // Avisamos al Query Control para que termine y no se quede colgado
             enviar_mensaje("FINALIZADA:ERROR", query_fd); 
             
             log_info(logger_master, "## Se desconecta un Query Control. Se finaliza la Query %d con ERROR.", query_id);
             
-            break; // Salimos del while para liberar al Worker
+            break;
         }
 
     }
@@ -319,7 +306,7 @@ else if (op == WORKER_FIN_OK) // (Asumimos un op_code para FIN)
         pthread_mutex_unlock(&mutex_workers);
     }
 
-if (desalojada) {
+    if (desalojada) {
         agregar_a_ready(query);
     } else {
         close(query_fd);
@@ -331,4 +318,3 @@ if (desalojada) {
     free(args);
     return NULL;
 }
-
