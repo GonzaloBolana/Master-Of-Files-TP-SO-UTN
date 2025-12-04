@@ -66,9 +66,26 @@ int main(int argc, char* argv[])
         op_code codigo = recibir_operacion(fd_master);
         if (codigo == -1) break;
 
-        if (codigo != QUERY_INSTRUCCION) {
+        if (codigo == QUERY_INSTRUCCION) {
+            log_info(logger_worker, "DEBUG: Recibiendo paquete de instrucciones...");
             t_list* paquete_datos = recibir_paquete(fd_master);
-            char* nombre_script = strdup((char*)list_get(paquete_datos, 0));
+            
+            if (paquete_datos == NULL || list_is_empty(paquete_datos)) {
+                log_error(logger_worker, "ERROR: Paquete vacío o nulo.");
+                break;
+            }
+
+            log_info(logger_worker, "DEBUG: Extrayendo nombre del script...");
+            char* raw_nombre = (char*)list_get(paquete_datos, 0);
+            
+            if (raw_nombre == NULL) {
+                log_error(logger_worker, "ERROR: Nombre del script es NULL.");
+                break;
+            }
+
+            char* nombre_script = strdup(raw_nombre);
+            log_info(logger_worker, "DEBUG: Nombre script: %s", nombre_script);
+            
             list_destroy_and_destroy_elements(paquete_datos, free);
 
             int prioridad, query_id, pc_inicial;
@@ -76,19 +93,22 @@ int main(int argc, char* argv[])
             recv(fd_master, &query_id, sizeof(int), MSG_WAITALL);
             recv(fd_master, &pc_inicial, sizeof(int), MSG_WAITALL);
 
+            log_info(logger_worker, "DEBUG: Recibidos ints. QueryID: %d. Path Queries: %s", query_id, path_queries);
+
             t_list* instrucciones = leer_script_del_disco(nombre_script);
 
             if (instrucciones != NULL) {
+                log_info(logger_worker, "DEBUG: Ejecutando...");
                 ejecutar_instrucciones(instrucciones, fd_master, query_id, pc_inicial);
             } else {
+                log_error(logger_worker, "No se pudo leer el script.");
                 op_code resp = WORKER_ERROR; 
                 send(fd_master, &resp, sizeof(op_code), 0);
             }
             free(nombre_script);
         }
+
     }
-    
     terminar_programa(fd_master, logger_worker, config_worker);
     return 0;
 }
-
