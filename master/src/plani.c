@@ -143,7 +143,7 @@ void* aging_thread(void* _) {
             if (q->prioridad > 0) {
                 int old = q->prioridad;
                 q->prioridad--;
-                log_info(logger_master, "##%d Cambio de prioridad: %d - %d", q->id, old, q->prioridad);
+                log_info(logger_master, "##Query %d Cambio de prioridad: %d - %d", q->id, old, q->prioridad);
             }
         }
         pthread_mutex_unlock(&mutex_cola);

@@ -44,13 +44,13 @@ void* memoria_leer_bytes(char* file_tag, int dir_logica, int tamanio, int query_
 void memoria_escribir_bytes(char* file_tag, int dir_logica, int tamanio, void* contenido, int query_id);
 
 // --- Funciones de Administración de Memoria ---
-void memoria_flush_file(char* file_tag, int query_id);
+int memoria_flush_file(char* file_tag, int query_id);
 void memoria_flush_all(int query_id);
 void memoria_invalidar_tabla(char* file_tag, int query_id);
 
 // --- Funciones Internas de Paginación y Storage ---
 void* leer_pagina_de_storage(char* file_tag, int nro_pagina, int query_id);
-void escribir_pagina_en_storage(char* file_tag, int nro_pagina, void* datos, int query_id);
+int escribir_pagina_en_storage(char* file_tag, int nro_pagina, void* datos, int query_id);
 
 // --- Helpers de Tablas y Algoritmos ---
 t_pagina* obtener_pte_y_manejar_page_fault(char* file_tag_str, int numero_pagina, int query_id);

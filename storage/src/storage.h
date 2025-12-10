@@ -44,31 +44,23 @@ extern char* path_hash_index;
 
 void* atender_cliente_hilo(void* socket_ptr);
 void procesar_operacion_worker(int fd_worker);
-
-int init_storage_structures(); 
-int send_block_size_on_handshake(int cliente_fd); 
-
-int reservar_bloque_fisico(); 
-int liberar_bloque_fisico(int index);
-
-
-int crear_file_tag(const char* nombre_file, const char* tag); //int o void?
-int truncar_file_tag(const char* nombre_file, const char* tag, size_t new_size_bytes, int query_id);
-int leer_bloque(int cliente_fd, const char* nombre_file, const char* tag, int bloque_logico, int query_id);
-int escribir_bloque(int cliente_fd, const char* nombre_file, const char* tag, int bloque_logico, void* data, int query_id);
-void eliminar_tag(char* nombre_file, char* tag);
-
-void mkdir_recursive(const char *path);
-
+char* recibir_cadena_del_worker(int socket_fd);
 
 void storage_fs_init(char* punto_montaje, t_log* logger);
-int crear_tag(char* f_orig, char* t_orig, char* t_dest);
-int marcar_commit(char* file, char* tag);
-void* leer_bloque_logico(char* nombre_file, char* tag, int nro_pag);
-int reservar_bloque_libre();
-int escribir_bloque_logico(char* nombre_file, char* tag, int nro_pag, void* datos);
+
+int crear_file_tag(const char* nombre_file, const char* tag, int query_id);
+int truncar_file_tag(const char* nombre_file, const char* tag, size_t new_size, int query_id);
+int escribir_bloque_logico(char* nombre_file, char* tag, int nro_pag, void* datos, int query_id);
+void* leer_bloque_logico(char* nombre_file, char* tag, int nro_pag, int query_id);
 
 
+int crear_tag(char* f_orig, char* t_orig, char* t_dest, int query_id);
+int marcar_commit(char* nombre_file, char* tag, int query_id);
+void eliminar_tag(char* nombre_file, char* tag, int query_id);
+
+
+void mkdir_recursive(const char *path);
 void aplicar_retardo_operacion();
 void aplicar_retardo_acceso_bloque();
+
 #endif 

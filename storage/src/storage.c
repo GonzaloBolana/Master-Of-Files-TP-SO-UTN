@@ -100,7 +100,7 @@ char* recibir_cadena_del_worker(int socket_fd) {
         free(buffer);
         return NULL;
     }
-    buffer[size] = '\0'; // Asegurar terminador de string
+    buffer[size] = '\0';
     return buffer;
 }
 
@@ -109,17 +109,17 @@ void procesar_operacion_worker(int fd_worker)
     while (1) {
         // 1. Recibir SOLO el OpCode primero
         op_code op = recibir_operacion(fd_worker);
-        if (op == -1) {
-            return; 
-        }
+        if (op == -1) return; 
+        int q_id = 0;
         switch (op) {
             case OP_CREATE: {
+                recv(fd_worker, &q_id, sizeof(int), MSG_WAITALL);
                 char* file = recibir_cadena_del_worker(fd_worker);
                 char* tag = recibir_cadena_del_worker(fd_worker);
                 
                 if (file && tag) {
                     log_info(logger_storage, "Operación: CREATE %s:%s", file, tag);
-                    if (crear_file_tag(file, tag) == 0) {
+                    if (crear_file_tag(file, tag, q_id) == 0) {
                         int resp = RESP_OK; 
                         send(fd_worker, &resp, sizeof(int), 0);
                     } else {
@@ -138,6 +138,7 @@ void procesar_operacion_worker(int fd_worker)
 
             case OP_TRUNCATE: {
                 // Worker manda: [LFN][FILE] [LT][TAG] [SIZE_T]
+                recv(fd_worker, &q_id, sizeof(int), MSG_WAITALL);
                 char* file = recibir_cadena_del_worker(fd_worker);
                 char* tag = recibir_cadena_del_worker(fd_worker);
                 
@@ -146,7 +147,7 @@ void procesar_operacion_worker(int fd_worker)
 
                 if (file && tag) {
                     log_info(logger_storage, "Operación: TRUNCATE %s:%s -> %ld bytes", file, tag, nuevo_tam);
-                    truncar_file_tag(file, tag, nuevo_tam, 0); 
+                    truncar_file_tag(file, tag, nuevo_tam, q_id); 
                     
                     int resp = RESP_OK;
                     send(fd_worker, &resp, sizeof(int), 0);
@@ -158,6 +159,7 @@ void procesar_operacion_worker(int fd_worker)
 
             case OP_TAG: {
                 // Worker manda: [LFN][FILE_O] [LT][TAG_O] [LFN][FILE_D] [LT][TAG_D]
+                recv(fd_worker, &q_id, sizeof(int), MSG_WAITALL);
                 char* f_orig = recibir_cadena_del_worker(fd_worker);
                 char* t_orig = recibir_cadena_del_worker(fd_worker);
                 char* f_dest = recibir_cadena_del_worker(fd_worker);
@@ -166,7 +168,7 @@ void procesar_operacion_worker(int fd_worker)
                 if (f_orig && t_orig && f_dest && t_dest) {
                     log_info(logger_storage, "Operación: TAG %s:%s -> %s:%s", f_orig, t_orig, f_dest, t_dest);
                     
-                    if (crear_tag(f_orig, t_orig, t_dest) == 0) {
+                    if (crear_tag(f_orig, t_orig, t_dest, q_id) == 0) {
                         int resp = RESP_OK;
                         send(fd_worker, &resp, sizeof(int), 0);
                     } else {
@@ -182,12 +184,14 @@ void procesar_operacion_worker(int fd_worker)
             }
 
             case OP_DELETE: {
+
+                recv(fd_worker, &q_id, sizeof(int), MSG_WAITALL);
                 char* file = recibir_cadena_del_worker(fd_worker);
                 char* tag = recibir_cadena_del_worker(fd_worker);
                 
                 if (file && tag) {
                     log_info(logger_storage, "Operación: DELETE %s:%s", file, tag);
-                    eliminar_tag(file, tag);
+                    eliminar_tag(file, tag, q_id);
                     
                     int resp = RESP_OK;
                     send(fd_worker, &resp, sizeof(int), 0);
@@ -198,16 +202,17 @@ void procesar_operacion_worker(int fd_worker)
             }
 
             case OP_COMMIT: {
+
+                recv(fd_worker, &q_id, sizeof(int), MSG_WAITALL);
                 char* file = recibir_cadena_del_worker(fd_worker);
                 char* tag = recibir_cadena_del_worker(fd_worker);
 
                 if (file && tag) {
                     log_info(logger_storage, "Operación: COMMIT %s:%s", file, tag);
-                    if (marcar_commit(file, tag) == 0) {
+                    if (marcar_commit(file, tag, q_id) == 0) {
                         int resp = RESP_OK;
                         send(fd_worker, &resp, sizeof(int), 0);
                     } else {
-                        // Si falló, avisamos al Worker con un error
                         int resp = -1;
                         send(fd_worker, &resp, sizeof(int), 0);
                     }
@@ -217,30 +222,25 @@ void procesar_operacion_worker(int fd_worker)
                 if(tag) free(tag);
                 break;
             }
-
-            // --- OPERACIONES DE PAGINACIÓN (Estas SÍ mandan Query ID) ---
-
             case OP_STORAGE_PEDIR_BLOQUE: {
-                // Worker: [QUERY_ID] [NRO_PAG] [LEN_FILE] [FILE]
-                
+
                 int query_id = 0;
                 int nro_pag = 0;
                 recv(fd_worker, &query_id, sizeof(int), MSG_WAITALL);
                 recv(fd_worker, &nro_pag, sizeof(int), MSG_WAITALL);
                 
-                char* filetag = recibir_cadena_del_worker(fd_worker); // Recibe "File:Tag"
+                char* filetag = recibir_cadena_del_worker(fd_worker);
 
                 if (filetag) {
-                    log_info(logger_storage, "##%d - PEDIR BLOQUE %s Pagina: %d", query_id, filetag, nro_pag);
-                    
-                    // Separar File y Tag
+                    log_info(logger_storage, "##Query %d - PEDIR BLOQUE %s Pagina: %d", query_id, filetag, nro_pag);
+                
                     char* file = strdup(filetag);
                     char* tag = strchr(file, ':');
                     
                     if(tag) {
                         *tag = '\0'; tag++; // Separar strings
                         
-                        void* datos = leer_bloque_logico(file, tag, nro_pag);
+                        void* datos = leer_bloque_logico(file, tag, nro_pag,query_id);
                         if (datos) {
                             send(fd_worker, datos, block_size, 0); // Enviar bloque
                             free(datos);
@@ -265,9 +265,10 @@ void procesar_operacion_worker(int fd_worker)
             }
 
             case OP_STORAGE_ENVIAR_BLOQUE: {
-                int query_id = 0;
+                int query_id_local = 0;
                 int nro_pag = 0;
-                recv(fd_worker, &query_id, sizeof(int), MSG_WAITALL);
+                
+                recv(fd_worker, &query_id_local, sizeof(int), MSG_WAITALL);
                 recv(fd_worker, &nro_pag, sizeof(int), MSG_WAITALL);
                 
                 char* filetag = recibir_cadena_del_worker(fd_worker);
@@ -275,21 +276,26 @@ void procesar_operacion_worker(int fd_worker)
                 recv(fd_worker, datos, block_size, MSG_WAITALL);
 
                 if (filetag) {
-                    log_info(logger_storage, "##%d - ENVIAR BLOQUE %s Pagina: %d", query_id, filetag, nro_pag);
-                    
                     char* file = strdup(filetag);
                     char* tag = strchr(file, ':');
                     
                     if(tag) {
                         *tag = '\0'; tag++;
-                        if (escribir_bloque_logico(file, tag, nro_pag, datos) != 0) {          
+
+                        // Intentamos escribir
+                        if (escribir_bloque_logico(file, tag, nro_pag, datos, query_id_local) != 0) {          
                             log_error(logger_storage, "Error crítico: Escritura rechazada en %s:%s", file, tag);
-                            close(fd_worker);
-                            free(file);
-                            if(filetag) free(filetag);
-                            free(datos);
-                            return; 
+                            // --- RESPONDER ERROR ---
+                            int resp = -1;
+                            send(fd_worker, &resp, sizeof(int), 0);
+                        } else {
+                            // --- RESPONDER OK ---
+                            int resp = RESP_OK;
+                            send(fd_worker, &resp, sizeof(int), 0);
                         }
+                    } else {
+                         int resp = -1; 
+                         send(fd_worker, &resp, sizeof(int), 0);
                     }
                     free(file);
                 }
@@ -313,7 +319,6 @@ void* atender_cliente_hilo(void* arg) {
 
     procesar_operacion_worker(fd);
 
-    // LOG OBLIGATORIO DE DESCONEXIÓN
     pthread_mutex_lock(&mutex_workers_count);
     workers_connected--;
     log_info(logger_storage, "## Se desconecta el Worker %d - Cantidad de Workers: %d", 

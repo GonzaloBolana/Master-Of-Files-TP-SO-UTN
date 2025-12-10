@@ -89,6 +89,7 @@ void ejecutar_instrucciones(t_list* instrucciones, int socket_master, int query_
 
             int op = OP_CREATE;
             send(fd_storage, &op, sizeof(int), 0);
+            send(fd_storage, &query_id, sizeof(int), 0);
             send(fd_storage, &lfn, sizeof(int), 0);
             send(fd_storage, file, lfn, 0);
             send(fd_storage, &lt, sizeof(int), 0);
@@ -114,6 +115,7 @@ void ejecutar_instrucciones(t_list* instrucciones, int socket_master, int query_
 
             int op = OP_TRUNCATE;
             send(fd_storage, &op, sizeof(int), 0);
+            send(fd_storage, &query_id, sizeof(int), 0);
             send(fd_storage, &ln, sizeof(int), 0);
             send(fd_storage, file, ln, 0);
             send(fd_storage, &lt, sizeof(int), 0);
@@ -147,7 +149,6 @@ void ejecutar_instrucciones(t_list* instrucciones, int socket_master, int query_
                 contenido[len-1] = '\0';
                 len--;
             }
-            log_info(logger_worker, "DEBUG WRITE -> Voy a escribir: '%s' (Largo: %d)", contenido, len);
             
             memoria_escribir_bytes(filetag, dir, len + 1, contenido, query_id);
         }
@@ -175,7 +176,13 @@ void ejecutar_instrucciones(t_list* instrucciones, int socket_master, int query_
         else if (strcmp(inst, "FLUSH") == 0)
         {
             char* filetag = strtok(NULL, " ");
-            memoria_flush_file(filetag, query_id);
+            if (memoria_flush_file(filetag, query_id) != 0) {
+                log_error(logger_worker, "FLUSH falló (Storage error/commited).");
+                abortar_query_actual = 1;
+                op_code err = WORKER_ERROR; 
+                send(socket_master, &err, sizeof(op_code), 0);
+                break;
+            }
         }
         else if (strcmp(inst, "COMMIT") == 0)
         {
@@ -191,6 +198,7 @@ void ejecutar_instrucciones(t_list* instrucciones, int socket_master, int query_
 
             int op = OP_COMMIT;
             send(fd_storage, &op, sizeof(int), 0);
+            send(fd_storage, &query_id, sizeof(int), 0);
             send(fd_storage, &lfn, sizeof(int), 0);
             send(fd_storage, file, lfn, 0);
             send(fd_storage, &lt, sizeof(int), 0);
@@ -219,6 +227,7 @@ void ejecutar_instrucciones(t_list* instrucciones, int socket_master, int query_
 
             int op = OP_DELETE; 
             send(fd_storage, &op, sizeof(int), 0);
+            send(fd_storage, &query_id, sizeof(int), 0);
             send(fd_storage, &lfn, sizeof(int), 0);
             send(fd_storage, file, lfn, 0);
             send(fd_storage, &lt, sizeof(int), 0);
@@ -254,6 +263,7 @@ void ejecutar_instrucciones(t_list* instrucciones, int socket_master, int query_
             
             int op = OP_TAG; 
             send(fd_storage, &op, sizeof(int), 0);
+            send(fd_storage, &query_id, sizeof(int), 0);
             send(fd_storage, &lfn_o, sizeof(int), 0);
             send(fd_storage, file_o, lfn_o, 0);
             send(fd_storage, &lt_o, sizeof(int), 0);

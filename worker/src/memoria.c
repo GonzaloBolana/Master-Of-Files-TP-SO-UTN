@@ -127,11 +127,13 @@ void memoria_flush_all(int query_id) {
     }
 }
 
-void memoria_flush_file(char* file_tag, int query_id) {
+int memoria_flush_file(char* file_tag, int query_id) {
     t_tabla_de_paginas* tabla = buscar_tabla_de_paginas(administrador_memoria, file_tag);
-    if (tabla == NULL) return; 
+    
+    if (tabla == NULL) return -1; 
 
     log_info(logger_worker, "Query %d: FLUSH de %s", query_id, file_tag);
+    int errores = 0;
 
     for(int j = 0; j < list_size(tabla->paginas); j++) {
         t_pagina* pagina = list_get(tabla->paginas, j);
@@ -141,11 +143,17 @@ void memoria_flush_file(char* file_tag, int query_id) {
                       query_id, pagina->numero_pagina, tabla->file_tag, pagina->frame_donde_esta);
             
             void* puntero_a_datos = administrador_memoria->memoria_principal + (pagina->frame_donde_esta * administrador_memoria->tam_pagina);
-            escribir_pagina_en_storage(tabla->file_tag, pagina->numero_pagina, puntero_a_datos, query_id);
             
+            if (escribir_pagina_en_storage(tabla->file_tag, pagina->numero_pagina, puntero_a_datos, query_id) != 0) {
+            errores++;
+            } else {
             pagina->bit_modificado = false;
-        }
-    }
+            }
+        } 
+    } 
+
+    if (errores > 0) return -1;
+    return 0;
 }
 
 void memoria_invalidar_tabla(char* file_tag, int query_id) {
@@ -199,7 +207,7 @@ void* leer_pagina_de_storage(char* file_tag, int nro_pagina, int query_id) {
     return datos;
 }
 
-void escribir_pagina_en_storage(char* file_tag, int nro_pagina, void* datos, int query_id) {
+int escribir_pagina_en_storage(char* file_tag, int nro_pagina, void* datos, int query_id) {
     op_code op = OP_STORAGE_ENVIAR_BLOQUE;
     send(fd_storage, &op, sizeof(op_code), 0);
     send(fd_storage, &query_id, sizeof(int), 0);
@@ -210,7 +218,20 @@ void escribir_pagina_en_storage(char* file_tag, int nro_pagina, void* datos, int
     send(fd_storage, file_tag, len, 0);
     
     send(fd_storage, datos, block_size, 0); 
-    
+
+    // HANDSHAKE DE ESCRITURA: Esperamos el OK o ERROR
+    int respuesta = 0;
+    if (recv(fd_storage, &respuesta, sizeof(int), MSG_WAITALL) <= 0) {
+        log_error(logger_worker, "Error: Storage se desconectó.");
+        return -1;
+    }
+
+    if (respuesta != RESP_OK) { // Asumimos RESP_OK es lo correcto
+        log_error(logger_worker, "Error: Storage rechazó la escritura (COMMITED/FULL).");
+        return -1;
+    }
+
+    return 0;
 }
 
 // ==================================================================
@@ -298,32 +319,35 @@ int ejecutar_algoritmo_reemplazo(int query_id, char* file_nuevo, char* tag_nuevo
     char* algoritmo = config_get_string_value(config_worker, "ALGORITMO_REEMPLAZO");
     int frame_victima = -1;
 
-    // CLOCK-M
-    if (strcmp(algoritmo, "CLOCK-M") == 0) {
+// CLOCK-M
+if (strcmp(algoritmo, "CLOCK-M") == 0) {
+        log_info(logger_worker, "Ejecutando CLOCK-M. Puntero al inicio: %d", administrador_memoria->puntero_clock);
         while (frame_victima == -1) {
-            int idx = administrador_memoria->puntero_clock;
-            t_pagina* pagina_candidata = administrador_memoria->tabla_de_frames[idx].pagina_asignada;
-
-            if (pagina_candidata->bit_uso == 0 && pagina_candidata->bit_modificado == 0) {
-                frame_victima = idx;
-            } else if (pagina_candidata->bit_uso == 0 && pagina_candidata->bit_modificado == 1) {
-                if (frame_victima == -1) {
-                    frame_victima = idx; 
+            // Paso 1: Buscar (0,0)
+            for (int i = 0; i < administrador_memoria->cant_frames_total; i++) {
+                int idx = (administrador_memoria->puntero_clock + i) % administrador_memoria->cant_frames_total;
+                t_pagina* pag = administrador_memoria->tabla_de_frames[idx].pagina_asignada;
+                if (pag->bit_uso == 0 && pag->bit_modificado == 0) {
+                    frame_victima = idx;
+                    administrador_memoria->puntero_clock = (idx + 1) % administrador_memoria->cant_frames_total;
+                    break;
                 }
-            } else if (pagina_candidata->bit_uso == 1) {
-                pagina_candidata->bit_uso = 0;
             }
-            
-            administrador_memoria->puntero_clock = (idx + 1) % administrador_memoria->cant_frames_total;
-            
-            if (frame_victima == idx && pagina_candidata->bit_uso == 0 && pagina_candidata->bit_modificado == 1) {
-                break; 
-            }
-            if (frame_victima != -1 && pagina_candidata->bit_uso == 0 && pagina_candidata->bit_modificado == 0) {
-                break; 
+            if (frame_victima != -1) break;
+
+            // Paso 2: Buscar (0,1) y bajar U
+            for (int i = 0; i < administrador_memoria->cant_frames_total; i++) {
+                int idx = (administrador_memoria->puntero_clock + i) % administrador_memoria->cant_frames_total;
+                t_pagina* pag = administrador_memoria->tabla_de_frames[idx].pagina_asignada;
+                if (pag->bit_uso == 0 && pag->bit_modificado == 1) {
+                    frame_victima = idx;
+                    administrador_memoria->puntero_clock = (idx + 1) % administrador_memoria->cant_frames_total;
+                    break;
+                }
+                if (pag->bit_uso == 1) pag->bit_uso = 0;
             }
         }
-    } 
+    }
     // LRU
     else if (strcmp(algoritmo, "LRU") == 0) {
         int tiempo_mas_viejo = -1;
@@ -348,13 +372,17 @@ int ejecutar_algoritmo_reemplazo(int query_id, char* file_nuevo, char* tag_nuevo
         log_info(logger_worker, "## Query %d: Se reemplaza la página %s:%s/%d por la %s:%s/%d",
              query_id, file_viejo, tag_viejo, pagina_victima->numero_pagina,
              file_nuevo, tag_nuevo, pag_nueva);
-        
-        escribir_pagina_en_storage(
-            pagina_victima->tabla_asociada->file_tag, 
-            pagina_victima->numero_pagina, 
-            administrador_memoria->memoria_principal + (frame_victima * administrador_memoria->tam_pagina),
-            query_id
-        );
+    
+        if(escribir_pagina_en_storage(pagina_victima->tabla_asociada->file_tag, 
+                                      pagina_victima->numero_pagina, 
+                                      administrador_memoria->memoria_principal + (frame_victima * administrador_memoria->tam_pagina),
+                                      query_id) != 0)
+        {
+            log_error(logger_worker, "Falló swap-out de víctima. Abortando.");
+            abortar_query_actual = 1;
+            free(temp_victima);
+            return -1;
+        }
     }
     
     log_info(logger_worker, "Query %d: Se libera el Marco: %d perteneciente al - File: %s - Tag: %s", 
