@@ -247,17 +247,42 @@ void ejecutar_instrucciones(t_list* instrucciones, int socket_master, int query_
             char* filetag_origen = strtok(NULL, " ");
             char* filetag_destino = strtok(NULL, " ");
 
+            if (!filetag_origen || !filetag_destino) {
+            log_error(logger_worker, "TAG: Faltan argumentos. Abortando.");
+            abortar_query_actual = 1;
+            op_code err = WORKER_ERROR;
+            send(socket_master, &err, sizeof(op_code), 0);
+            break; 
+            }
+
             char ft_origen_copy[256];
-            strcpy(ft_origen_copy, filetag_origen);
+            strncpy(ft_origen_copy, filetag_origen, sizeof(ft_origen_copy) - 1);
+            ft_origen_copy[255] = '\0';
+            
             char* file_o = strtok(ft_origen_copy, ":");
             char* tag_o  = strtok(NULL, ":");
+
+            if (!file_o || !tag_o) {
+            log_error(logger_worker, "TAG: Formato origen incorrecto (file:tag).");
+            abortar_query_actual = 1;
+            break; // Salimos sin matar el worker
+            }
+
             int lfn_o = strlen(file_o);
             int lt_o  = strlen(tag_o);
 
             char ft_destino_copy[256];
-            strcpy(ft_destino_copy, filetag_destino);
+            strncpy(ft_destino_copy, filetag_destino, sizeof(ft_destino_copy) - 1);
+            ft_destino_copy[255] = '\0';
+
             char* file_d = strtok(ft_destino_copy, ":");
             char* tag_d  = strtok(NULL, ":");
+            if (!file_d || !tag_d) {
+            log_error(logger_worker, "TAG: Formato destino incorrecto (file:tag).");
+            abortar_query_actual = 1;
+            break;
+            }
+            
             int lfn_d = strlen(file_d);
             int lt_d  = strlen(tag_d);
             
@@ -273,13 +298,18 @@ void ejecutar_instrucciones(t_list* instrucciones, int socket_master, int query_
             send(fd_storage, &lt_d, sizeof(int), 0);
             send(fd_storage, tag_d, lt_d, 0);
 
-            int resp;
-            if (recv(fd_storage, &resp, sizeof(int), 0) <= 0 || resp != RESP_OK) {
-                log_error(logger_worker, "TAG falló en Storage");
-                abortar_query_actual = 1;
-                op_code err = WORKER_ERROR;
-                send(socket_master, &err, sizeof(op_code), 0);
-                break;
+            int resp = -1;
+            if (recv(fd_storage, &resp, sizeof(int), MSG_WAITALL) <= 0) {
+            log_error(logger_worker, "TAG: Storage desconectado o error de red.");
+            abortar_query_actual = 1;
+            break; 
+            }
+            if (resp != RESP_OK) {
+            log_error(logger_worker, "TAG falló en Storage (Ya existe o Error interno).");
+            abortar_query_actual = 1;
+            op_code err = WORKER_ERROR;
+            send(socket_master, &err, sizeof(op_code), MSG_NOSIGNAL);
+            break;
             }
         }
         else if (strcmp(inst, "END") == 0)

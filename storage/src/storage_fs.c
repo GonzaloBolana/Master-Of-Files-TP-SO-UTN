@@ -37,88 +37,150 @@ void mkdir_recursive(const char *path) {
 // 1. INICIALIZACIÓN
 void storage_fs_init(char* punto_montaje_cfg, t_log* logger) {
 
+    // 1. Definimos rutas
     snprintf(path_files, PATH_MAX, "%s/files", punto_montaje_cfg);
     snprintf(path_physical, PATH_MAX, "%s/physical_blocks", punto_montaje_cfg);
     snprintf(path_bitmap, PATH_MAX, "%s/bitmap.bin", punto_montaje_cfg);
     snprintf(path_superbloque, PATH_MAX, "%s/superblock.config", punto_montaje_cfg);
+    path_hash_index = string_from_format("%s/blocks_hash_index.config", punto_montaje_cfg);
 
-    // Creamos las carpetas
+    int fresh = 0;
+    char* fresh_prop = config_get_string_value(config_storage, "FRESH_START");
+    
+    if (fresh_prop != NULL) {
+        if (strcmp(fresh_prop, "TRUE") == 0 || 
+            strcmp(fresh_prop, "true") == 0 || 
+            strcmp(fresh_prop, "1") == 0) {
+            fresh = 1;
+        }
+    }
+
+    // 2. LIMPIEZA (Ahora sí entra si fresh pasó a 1)
+    if (fresh) {
+        log_warning(logger, "FRESH_START detectado: Limpiando FS...");
+        
+        char cmd[PATH_MAX * 10];
+        // Borramos carpetas de datos y archivos administrativos generados
+        // OJO: NO borramos superblock.config
+        snprintf(cmd, sizeof(cmd), "rm -rf %s %s %s %s", 
+                 path_files, path_physical, path_bitmap, path_hash_index);
+        
+        int ret = system(cmd);
+        if(ret != 0) log_warning(logger, "Warning: No se pudo limpiar el FS previo.");
+    }
+
+    // 3. LECTURA DEL SUPERBLOQUE (Obligatorio según enunciado)
+    if (access(path_superbloque, F_OK) == -1) {
+        log_error(logger, "CRITICAL: No existe superblock.config en %s. No se puede iniciar.", path_superbloque);
+        exit(EXIT_FAILURE); 
+    }
+
+    t_config* super_cfg = config_create(path_superbloque);
+    if (!super_cfg) {
+        log_error(logger, "No se pudo leer superblock.config");
+        exit(EXIT_FAILURE);
+    }
+
+    // Leemos valores OBLIGATORIOS del archivo
+    block_size = config_get_int_value(super_cfg, "BLOCK_SIZE");
+    int fs_size = config_get_int_value(super_cfg, "FS_SIZE");
+    
+    if (block_size <= 0 || fs_size <= 0) {
+        log_error(logger, "superblock.config tiene valores inválidos (<=0)");
+        exit(EXIT_FAILURE);
+    }
+
+    blocks_count = fs_size / block_size;
+    config_destroy(super_cfg);
+
+    log_info(logger, "FS Configurado: BlockSize=%d, Blocks=%d", block_size, blocks_count);
+
+    // 4. CREACIÓN DE ESTRUCTURAS DE DIRECTORIOS
     mkdir_recursive(punto_montaje_cfg);
     mkdir_recursive(path_files);
     mkdir_recursive(path_physical);
-    
-    // SI ES FRESH START (limpiamos todo)
-    int fresh = config_get_int_value(config_storage, "FRESH_START");
 
-    // --- LOGICA DE SUPERBLOQUE ---
-    FILE* f_super = fopen(path_superbloque, "r");
-    
-    if (!f_super || fresh) {
-        if (f_super) fclose(f_super); 
-        blocks_count = 1024; 
-        block_size = 128; 
-        int fs_size = blocks_count * block_size;
-
-        f_super = fopen(path_superbloque, "w");
-        if (f_super) {
-            fprintf(f_super, "BLOCK_SIZE=%d\nFS_SIZE=%d\n", block_size, fs_size);
-            fclose(f_super);
-            log_info(logger, "Superbloque creado: %d bloques (Size: %d).", blocks_count, block_size);
-        }
-    } else {
-
-        fclose(f_super);
-        
-        t_config* super_cfg = config_create(path_superbloque);
-        int fs_size = config_get_int_value(super_cfg, "FS_SIZE");
-        
-        block_size = config_get_int_value(super_cfg, "BLOCK_SIZE");
-
-        blocks_count = fs_size / block_size;
-        
-        config_destroy(super_cfg);
-        log_info(logger, "Superbloque cargado: %d bloques (Size: %d).", blocks_count, block_size);
-    }
-
-    // LEVANTAMOS BITMAP
+    // 5. BITMAP
     int fd = open(path_bitmap, O_RDWR | O_CREAT, 0666);
     if (fd == -1) { log_error(logger, "Error abriendo bitmap"); exit(1); }
     
     size_t size_bytes = blocks_count / 8;
-    if (blocks_count % 8 != 0) size_bytes++; // Ajuste
+    if (blocks_count % 8 != 0) size_bytes++; 
 
     ftruncate(fd, size_bytes);
     
     void* map = mmap(NULL, size_bytes, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
     g_bitmap = bitarray_create_with_mode((char*)map, size_bytes, LSB_FIRST);
 
+    // Si es FRESH_START, hay que inicializar cosas
     if (fresh) {
+        // A. Limpiar bits (todo libre)
         for(int i=0; i<bitarray_get_max_bit(g_bitmap); i++) bitarray_clean_bit(g_bitmap, i);
         msync(g_bitmap->bitarray, g_bitmap->size, MS_SYNC);
-    }
 
-    // CREAMOS EL BLOQUE 0
-    char p0[PATH_MAX]; snprintf(p0, PATH_MAX, "%s/block0000.dat", path_physical);
-    
-    if (access(p0, F_OK) == -1 || fresh) {
+        // --- CREACIÓN DEL INITIAL FILE ---
+        // 1. Crear Bloque Físico 0
+        char p0[PATH_MAX]; snprintf(p0, PATH_MAX, "%s/block0000.dat", path_physical);
         FILE* f = fopen(p0, "wb");
-        void* ceros = calloc(1, block_size);
-        fwrite(ceros, 1, block_size, f);
-        free(ceros); fclose(f);
-        log_info(logger, "Bloque 0 creado.");
-    }
-    bitarray_set_bit(g_bitmap, 0); 
+        if (f) {
+            void* buffer_ceros = malloc(block_size);
+            memset(buffer_ceros, '0', block_size); // LLENAR CON CARACTER '0'
+            fwrite(buffer_ceros, 1, block_size, f);
+            free(buffer_ceros);
+            fclose(f);
+        } else {
+            log_error(logger, "Error crítico creando block0000.dat");
+        }
+        
+        // Marcar bloque 0 como ocupado
+        bitarray_set_bit(g_bitmap, 0); 
 
-    // --- INICIALIZAR HASH INDEX ---
-    path_hash_index = string_from_format("%s/blocks_hash_index.config", punto_montaje_cfg);
-    if (access(path_hash_index, F_OK) == -1) {
+        // 2. Crear Estructura Lógica
+        char path_init[PATH_MAX];
+        snprintf(path_init, PATH_MAX, "%s/initial_file/BASE", path_files);
+        mkdir_recursive(path_init);
+
+        char path_logic[PATH_MAX];
+        snprintf(path_logic, PATH_MAX, "%s/logical_blocks", path_init);
+        mkdir_recursive(path_logic);
+
+        // 3. Crear Metadata (ESTADO=WORK_IN_PROGRESS)
+        char path_meta[PATH_MAX];
+        snprintf(path_meta, PATH_MAX, "%s/metadata.config", path_init);
+        FILE* f_meta = fopen(path_meta, "w");
+        if(f_meta) {
+            fprintf(f_meta, "TAMAÑO=%d\nESTADO=WORK_IN_PROGRESS\nBLOCKS=[0]\n", block_size);
+            fclose(f_meta);
+        }
+
+        // 4. Crear Hardlink (Lógico 0 -> Físico 0)
+        char l0[PATH_MAX]; snprintf(l0, PATH_MAX, "%s/0.dat", path_logic);
+        link(p0, l0);
+
+        log_info(logger, "FRESH START: initial_file:BASE creado correctamente.");
+    }
+    else {
+        // Si NO es fresh start, chequeamos integridad mínima del bloque 0
+        char p0[PATH_MAX]; snprintf(p0, PATH_MAX, "%s/block0000.dat", path_physical);
+        if (access(p0, F_OK) == -1) {
+             // Si falta, lo regeneramos para no romper el FS
+             FILE* f = fopen(p0, "wb");
+             void* ceros = malloc(block_size);
+             memset(ceros, '0', block_size);
+             fwrite(ceros, 1, block_size, f);
+             free(ceros); fclose(f);
+             bitarray_set_bit(g_bitmap, 0);
+             log_warning(logger, "Recuperado block0000.dat faltante.");
+        }
+    }
+
+    // 6. HASH INDEX
+    if (access(path_hash_index, F_OK) == -1 || fresh) { 
         FILE* f = fopen(path_hash_index, "w");
         fclose(f);
     }
-    // Lo levantamos como t_config
     blocks_hash_config = config_create(path_hash_index);
-    log_info(logger, "Índice de Hashes cargado.");
-
+    
     log_info(logger, "FS Inicializado Correctamente.");
 }
 
@@ -391,23 +453,30 @@ void* leer_bloque_logico(char* nombre_file, char* tag, int nro_pag, int query_id
 int crear_tag(char* f_orig, char* t_orig, char* t_dest, int query_id) {
     aplicar_retardo_operacion();
     
+    char path_file[PATH_MAX];
+    snprintf(path_file, PATH_MAX, "%s/%s", path_files, f_orig);
+
     char path_src[PATH_MAX];
     snprintf(path_src, PATH_MAX, "%s/%s/%s", path_files, f_orig, t_orig);
     
     char path_dst[PATH_MAX];
     snprintf(path_dst, PATH_MAX, "%s/%s/%s", path_files, f_orig, t_dest);
     
-    if (access(path_dst, F_OK) == 0) {
-        log_error(logger_storage, "Error TAG: Destino %s:%s ya existe", f_orig, t_dest);
+    if (access(path_file, F_OK) != 0) {
+        log_error(logger_storage, "Error TAG: File %s inexistente", f_orig);
         return -1;
     }
 
-    // Verificar origen
-    if (access(path_src, F_OK) == -1) {
-        log_error(logger_storage, "Error TAG: Origen no existe");
+    if (access(path_src, F_OK) != 0) {
+        log_error(logger_storage, "Error TAG: Tag origen %s:%s inexistente", f_orig, t_orig);
         return -1;
     }
-    
+
+    if (access(path_dst, F_OK) == 0) {
+        log_error(logger_storage, "Error TAG: Tag destino %s:%s ya existe", f_orig, t_dest);
+        return -1;
+    }
+
     // Crear estructura destino
     mkdir_recursive(path_dst);
     char path_log_dst[PATH_MAX]; snprintf(path_log_dst, PATH_MAX, "%s/logical_blocks", path_dst);
@@ -418,36 +487,51 @@ int crear_tag(char* f_orig, char* t_orig, char* t_dest, int query_id) {
     char meta_dst[PATH_MAX]; snprintf(meta_dst, PATH_MAX, "%s/metadata.config", path_dst);
     
     FILE* fsrc = fopen(meta_src, "r");
+    if (!fsrc) {
+        log_error(logger_storage, "TAG: metadata origen no encontrada");
+        return -1;
+    }
     FILE* fdst = fopen(meta_dst, "w");
-    if (fsrc && fdst) {
+    if (!fdst) {
+        log_error(logger_storage, "TAG: No se pudo crear metadata destino");
+        fclose(fsrc);
+        return -1;
+    }
         char buffer[1024];
         while (fgets(buffer, sizeof(buffer), fsrc)) {
-            // Forzamos el estado a WORK_IN_PROGRESS en el destino
             if (strncmp(buffer, "ESTADO=", 7) == 0) {
                 fprintf(fdst, "ESTADO=WORK_IN_PROGRESS\n");
             } else {
                 fputs(buffer, fdst);
             }
         }
+
         fclose(fsrc);
         fclose(fdst);
-    }
 
     // 2. COPIAR BLOQUES LÓGICOS (Crear nuevos Hard Links)
     char path_log_src[PATH_MAX]; snprintf(path_log_src, PATH_MAX, "%s/logical_blocks", path_src);
     
     DIR* d = opendir(path_log_src);
-    if (d) {
-        struct dirent* ent;
-        while ((ent = readdir(d)) != NULL) {
-            if (ent->d_type == DT_REG) {
-                char src_file[PATH_MAX]; snprintf(src_file, PATH_MAX, "%s/%s", path_log_src, ent->d_name);
-                char dst_file[PATH_MAX]; snprintf(dst_file, PATH_MAX, "%s/%s", path_log_dst, ent->d_name);
-                link(src_file, dst_file);
+    if (!d) {
+        log_error(logger_storage, "TAG: No se pudo abrir logical_blocks origen");
+        return -1;
+    }
+    struct dirent* ent;
+     while ((ent = readdir(d)) != NULL) {
+        if (ent->d_type == DT_REG) {
+            char src_file[PATH_MAX];
+            snprintf(src_file, PATH_MAX, "%s/%s", path_log_src, ent->d_name);
+
+            char dst_file[PATH_MAX];
+            snprintf(dst_file, PATH_MAX, "%s/%s", path_log_dst, ent->d_name);
+
+            if (link(src_file, dst_file) != 0) {
+                log_error(logger_storage, "TAG: Error creando hardlink %s → %s", src_file, dst_file);
             }
         }
-        closedir(d);
     }
+    closedir(d);
 
     log_info(logger_storage, "##Query %d - Tag creado %s:%s", query_id, f_orig, t_dest);
     return 0;

@@ -193,6 +193,19 @@ void* leer_pagina_de_storage(char* file_tag, int nro_pagina, int query_id) {
     send(fd_storage, &len, sizeof(int), 0);
     send(fd_storage, file_tag, len, 0);
 
+    int status = 0;
+    if (recv(fd_storage, &status, sizeof(int), MSG_WAITALL) <= 0) {
+        log_error(logger_worker, "Storage desconectado al recibir status.");
+        abortar_query_actual = 1;
+        return NULL;
+    }
+
+    if (status != 0) {   // ERROR desde Storage
+        log_error(logger_worker, "Storage devolvió ERROR al pedir página.");
+        abortar_query_actual = 1;
+        return NULL;
+    }
+
     void* datos = malloc(block_size);
 
     // --- VALIDACIÓN DE CORTE DE STORAGE ---

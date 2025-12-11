@@ -137,16 +137,44 @@ void* aging_thread(void* _) {
     }
     while (1) {
         usleep(tiempo_aging * 1000);
+        pthread_mutex_lock(&mutex_workers);
         pthread_mutex_lock(&mutex_cola);
-        for (int i = 0; i < list_size(cola_ready); i++) {
-            query_t* q = list_get(cola_ready, i);
-            if (q->prioridad > 0) {
-                int old = q->prioridad;
-                q->prioridad--;
-                log_info(logger_master, "##Query %d Cambio de prioridad: %d - %d", q->id, old, q->prioridad);
+        query_t* mejor_ready = NULL;
+
+        if (!list_is_empty(cola_ready)) {
+            for (int i = 0; i < list_size(cola_ready); i++) {
+                query_t* q = list_get(cola_ready, i);
+                // Bajamos prioridad (mejoramos)
+                if (q->prioridad > 0) {
+                    q->prioridad--;
+                    log_info(logger_master, "Query %d Aging: Prio %d", q->id, q->prioridad);
+                }
+                // Buscamos quién quedó con la mejor prioridad (menor número) en toda la lista
+                if (mejor_ready == NULL || q->prioridad < mejor_ready->prioridad) {
+                    mejor_ready = q;
+                }
             }
         }
+
+    if (mejor_ready != NULL) {
+            for (int i = 0; i < MAX_WORKERS; i++) {
+                if (workers[i].ocupado && workers[i].query_asignada != NULL) {
+                    int prio_running = workers[i].query_asignada->prioridad;
+                    int prio_ready = mejor_ready->prioridad;
+
+                    if (prio_ready < prio_running) {
+                        log_info(logger_master, "[AGING] Interrupción: Query en Ready %d (Prio %d) gana a Worker %d (Prio %d).", 
+                                 mejor_ready->id, prio_ready, workers[i].worker_id, prio_running);
+                    
+                        op_code op = MASTER_DESALOJAR;
+                        send(workers[i].fd, &op, sizeof(op_code), 0);
+                    }
+                }
+            }
+        }
+
         pthread_mutex_unlock(&mutex_cola);
+        pthread_mutex_unlock(&mutex_workers);
     }
     return NULL;
 }
