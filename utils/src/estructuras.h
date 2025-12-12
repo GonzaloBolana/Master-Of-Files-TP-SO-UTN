@@ -55,12 +55,6 @@ typedef enum {
 	END
 } t_operacion;
 
-/*
-typedef enum {
-	READY, EXEC, EXIT
-} t_estado;
-*/
-
 typedef enum { //FIFO y Prioridades con Aging.
 	FIFO, PRIORIDADES
 } t_algoritmoPlanificacion;

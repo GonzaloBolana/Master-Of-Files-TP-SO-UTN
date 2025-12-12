@@ -1,9 +1,8 @@
 #include "plani.h"
-
-extern t_config* config_master;
+#define MOTIVO_DESCONEXION 0
+#define MOTIVO_PRIORIDAD 1
 extern int workers_count;
 pthread_mutex_t mutex_id = PTHREAD_MUTEX_INITIALIZER;
-int tiempo_aging = 0;
 
 
 void agregar_a_ready(query_t* q) {
@@ -35,7 +34,6 @@ int asignar_id() {
 }
 
 
-// Busca un worker libre y despacha la query. Como los planificadores ya identifican si hay un worker libre, no necesitamos retornar un bool.
 void despachar_query_a_worker(query_t* q) {
     pthread_mutex_lock(&mutex_workers);
 
@@ -50,7 +48,9 @@ void despachar_query_a_worker(query_t* q) {
                 agregar_a_paquete(paquete_para_worker, instruccion, strlen(instruccion) + 1);
             }
             if (enviar_paquete(paquete_para_worker, workers[i].fd) == -1) {
-                log_error(logger_master, "## Detección de error: Worker %d desconectado al intentar despachar.", workers[i].worker_id);
+
+                log_info(logger_master, "## Se desconecta el Worker %d - Se finaliza la Query %d - Cantidad total de Workers: %d", 
+                         workers[i].worker_id, q->id, workers_count - 1);
                 
                 // Limpiamos al worker muerto
                 close(workers[i].fd);
@@ -146,8 +146,9 @@ void* aging_thread(void* _) {
                 query_t* q = list_get(cola_ready, i);
                 // Bajamos prioridad (mejoramos)
                 if (q->prioridad > 0) {
+                    int prio_anterior = q->prioridad;
                     q->prioridad--;
-                    log_info(logger_master, "Query %d Aging: Prio %d", q->id, q->prioridad);
+                    log_info(logger_master, "##Query %d Cambio de prioridad: %d - %d", q->id, prio_anterior, q->prioridad);
                 }
                 // Buscamos quién quedó con la mejor prioridad (menor número) en toda la lista
                 if (mejor_ready == NULL || q->prioridad < mejor_ready->prioridad) {
@@ -165,9 +166,19 @@ void* aging_thread(void* _) {
                     if (prio_ready < prio_running) {
                         log_info(logger_master, "[AGING] Interrupción: Query en Ready %d (Prio %d) gana a Worker %d (Prio %d).", 
                                  mejor_ready->id, prio_ready, workers[i].worker_id, prio_running);
+
+                        int fd_victima = workers[i].fd;
+                        int w_id = workers[i].worker_id;
+                        int q_id = workers[i].query_asignada->id;
+                        int q_prio = workers[i].query_asignada->prioridad;
+
+                        workers[i].query_asignada = NULL;
+
+                        log_info(logger_master, "## Se desaloja la Query %d (%d) del Worker %d - Motivo: PRIORIDAD", 
+                                 q_id, q_prio, w_id);
                     
                         op_code op = MASTER_DESALOJAR;
-                        send(workers[i].fd, &op, sizeof(op_code), 0);
+                        send(fd_victima, &op, sizeof(op_code), 0);
                     }
                 }
             }
@@ -209,69 +220,37 @@ void* planificador_prioridades_aging(void* _) {
     while (1) {
         sem_wait(&sem_queries_ready);
         
-        //Sacamos la query más prioritaria de READY
         query_t* q_nueva = obtener_siguiente_ready_prioridad();
 
-        //Hacemos el intento de tomar un worker libre (SIN BLOQUEARNOS)
         if (sem_trywait(&sem_workers_libres) == 0) {
             log_info(logger_master, "[PRIORIDADES] Worker libre encontrado. Despachando Query %d.", q_nueva->id);
             despachar_query_a_worker(q_nueva);
             continue;
         }
 
-        // Si no hay workers libres tenemos que elegir una victima para el desalojo.
         int idx_victima = buscar_victima_para_desalojo(q_nueva->prioridad);
         if (idx_victima == -1) {
-            // La query nueva no es lo suficientemente prioritaria.
+
             log_info(logger_master, "[PRIORIDADES] Workers ocupados, sin víctima. Query %d vuelve a READY.", q_nueva->id);
-            // La devolvemos al principio de la cola (o usamos agregar_a_ready)
+
             pthread_mutex_lock(&mutex_cola);
             list_add_in_index(cola_ready, 0, q_nueva);
             pthread_mutex_unlock(&mutex_cola);
             
-            // IMPORTANTE: Como la devolvimos, hacemos post para que el semáforo no quede en 0
             sem_post(&sem_queries_ready); 
             
             // Esperamos un tiempo antes de volver a intentar
             usleep(500000); // 0.5 segundos
             continue;
         }
-
-        log_info(logger_master, "[PRIORIDADES] ¡Desalojo! Query %d (Prio %d) desaloja a Worker %d.", q_nueva->id, q_nueva->prioridad, workers[idx_victima].worker_id);
         
-        //Mandamos la señal de desalojo al worker víctima
-        desalojar_worker(idx_victima);
+        desalojar_worker(idx_victima, MOTIVO_PRIORIDAD);
 
-        //Esperamos (bloqueados) a que ese worker víctima TERMINE y libere el semáforo
-        //(El 'forward_worker_to_query' de la víctima hará el sem_post)
         sem_wait(&sem_workers_libres); 
         
-        //Despachamos la nueva query prioritaria
         despachar_query_a_worker(q_nueva);
     }
     return NULL;
-}
-
-void simular_llegada_queries() {
-    for (int i = 0; i < 5; i++) {
-        query_t* q = malloc(sizeof(query_t));
-        q->id = asignar_id();
-        snprintf(q->nombre, sizeof(q->nombre), "Query_%d", q->id);
-        
-        q->instrucciones = list_create(); 
-        
-        list_add(q->instrucciones, strdup("READ tabla1")); 
-        list_add(q->instrucciones, strdup("WRITE dato2"));
-        snprintf(q->contenido, sizeof(q->contenido), "Total_Instrucciones: %d", list_size(q->instrucciones));
-
-        q->estado = READY;
-        q->socket_query_ctrl = -1;
-
-        printf("[MASTER] Recibida %s (ID=%d) → estado READY\n", q->nombre, q->id);
-        agregar_a_ready(q);
-
-        sleep(1);
-    }
 }
 
 int buscar_victima_para_desalojo(int prioridad_nueva) {
@@ -295,19 +274,26 @@ int buscar_victima_para_desalojo(int prioridad_nueva) {
     return idx_victima; // Devuelve -1 si no encontró a nadie peor
 }
 
-void desalojar_worker(int idx_victima) {
+void desalojar_worker(int idx_victima, int motivo) {
     pthread_mutex_lock(&mutex_workers);
     int fd_victima = workers[idx_victima].fd;
     int worker_id = workers[idx_victima].worker_id;
-    int query_id = workers[idx_victima].query_asignada->id;
-    int query_prio = workers[idx_victima].query_asignada->prioridad;
-    
-    // IMPORTANTE: Marcamos al worker como "lógicamente ocupado" 
-    workers[idx_victima].query_asignada = NULL; 
+
+    int query_id = -1; 
+    int query_prio = -1;
+
+    if (workers[idx_victima].query_asignada != NULL) {
+        query_id = workers[idx_victima].query_asignada->id;
+        query_prio = workers[idx_victima].query_asignada->prioridad;
+        // Marcamos null para que el planificador sepa que ya no "cuenta"
+        workers[idx_victima].query_asignada = NULL; 
+    }
     
     pthread_mutex_unlock(&mutex_workers);
 
-    log_info(logger_master, "## Se desaloja la Query %d (%d) del Worker %d - Motivo: PRIORIDAD", query_id, query_prio, worker_id);
+    char* motivo_str = (motivo == MOTIVO_PRIORIDAD) ? "PRIORIDAD" : "DESCONEXION";
+
+    log_info(logger_master, "## Se desaloja la Query %d (%d) del Worker %d - Motivo: %s", query_id, query_prio, worker_id, motivo_str);
     
     op_code op = MASTER_DESALOJAR; 
     send(fd_victima, &op, sizeof(op_code), 0);

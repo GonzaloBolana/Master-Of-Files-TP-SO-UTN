@@ -1,25 +1,24 @@
 #include "plani.h"
 
-
+// Variables Globales
 t_log* logger_master; 
 t_config* config_master;
-void worker_conexion(int cliente_fd);
-void query_conexion(int cliente_fd);
-void* forward_worker_to_query(void* arg);
-
-
-pthread_mutex_t mutex_workers = PTHREAD_MUTEX_INITIALIZER; 
-bool worker_libre = true; 
-int next_query_id = 0;
-
-
 t_worker_entry workers[MAX_WORKERS];
 int workers_count = 0;
-static int query_id_global = 0; // contador de querys
+
+// Semáforos y Mutex (Definidos aquí, extern en plani.h)
+pthread_mutex_t mutex_workers = PTHREAD_MUTEX_INITIALIZER; 
 pthread_mutex_t mutex_cola = PTHREAD_MUTEX_INITIALIZER;
 sem_t sem_queries_ready;
 sem_t sem_workers_libres;
 t_list* cola_ready; 
+int tiempo_aging = 0;
+int next_query_id = 0;
+
+// Prototipos locales
+void worker_conexion(int cliente_fd);
+void query_conexion(int cliente_fd);
+void* forward_worker_to_query(void* arg);
 
 
 int main(int argc, char* argv[])
@@ -77,6 +76,7 @@ int main(int argc, char* argv[])
         log_error(logger_master, "Algoritmo de planificación desconocido: %s", algoritmo_planificacion);
         exit(EXIT_FAILURE);
     }
+    pthread_detach(hilo_plani);
     //WHILE PRICIPAL
     while (1)
     {
@@ -130,6 +130,7 @@ void worker_conexion(int cliente_fd){
         if (workers[i].worker_id == worker_id) {
             pos = i;
             es_reconeccion = true;
+            if(workers[i].fd != -1) close(workers[i].fd);
             break;
         }
     }
@@ -146,6 +147,7 @@ void worker_conexion(int cliente_fd){
         workers[pos].fd = cliente_fd;
         workers[pos].worker_id = worker_id;
         workers[pos].ocupado = false;
+        workers[pos].query_asignada = NULL;
         
         if (!es_reconeccion) {
             workers_count++; // Solo sumamos si es NUEVO
@@ -195,11 +197,15 @@ void query_conexion(int cliente_fd){
         return;
     }
 
-    int query_id = query_id_global++;
+    int query_id = asignar_id();
+
+    pthread_mutex_lock(&mutex_workers);
+    int current_workers = workers_count;
+    pthread_mutex_unlock(&mutex_workers);
 
     log_info(logger_master,
-    "## Se conectó un Query Control para ejecutar la Query %d con prioridad %d - Id asignado: %d.",
-    list_size(instrucciones), prioridad, query_id);
+    "## Se conecta un Query Control para ejecutar la Query %d con prioridad %d - Id asignado: %d. Nivel multiprocesamiento %d",
+    list_size(instrucciones), prioridad, query_id,current_workers);
 
 
     query_t* nueva_query = malloc(sizeof(query_t));
@@ -233,28 +239,33 @@ void* forward_worker_to_query(void* arg) {
     int query_fd = args->fd_query;
     int idx_worker = args->idx_worker;
     query_t* query = args->query;
+
     bool desalojada = false;
     bool error_desconexion = false;
+    bool worker_murio = false;
 
     while (1) {
         op_code op;
         if (recv(worker_fd, &op, sizeof(op_code), MSG_WAITALL) <= 0) {
             pthread_mutex_lock(&mutex_workers);
 
-            // Limpiamos el slot del worker
-            workers[idx_worker].fd = -1;
-            workers[idx_worker].worker_id = -1;
-            workers[idx_worker].ocupado = false;
-            workers_count--;
-
             log_info(logger_master, "## Se desconecta el Worker %d - Se finaliza la Query %d - Cantidad total de Workers: %d", 
-                     worker_id, query_id, workers_count);
+                     worker_id, query_id, workers_count - 1);
 
             log_info(logger_master, "## Se desaloja la Query %d (%d) del Worker %d - Motivo: DESCONEXION",
                      query_id, query->prioridad, worker_id);
 
-            pthread_mutex_unlock(&mutex_workers);
+            workers[idx_worker].fd = -1;
+            workers[idx_worker].worker_id = -1;
+            workers[idx_worker].ocupado = false;
+            workers[idx_worker].query_asignada = NULL;
+            workers_count--;
 
+            pthread_mutex_unlock(&mutex_workers);
+            
+            send(query_fd, "FINALIZADA:ERROR", strlen("FINALIZADA:ERROR")+1, MSG_NOSIGNAL);
+            
+            worker_murio = true;
             error_desconexion = true;
             break;
         }
@@ -262,18 +273,22 @@ void* forward_worker_to_query(void* arg) {
         if (op == WORKER_DATO_LECTURA) 
         {
             char* msg = recibir_mensaje(worker_fd, logger_master); 
-            if (msg == NULL) {
-                log_error(logger_master, "Error al recibir datos de lectura del Worker (retornó NULL).");
-                break; 
+            if (msg) {
+                log_info(logger_master, "## Se envía un mensaje de lectura de la Query %d en el Worker %d al Query Control", query_id, worker_id);
+                enviar_mensaje(msg, query_fd); 
+                free(msg);
             }
-            log_info(logger_master, "## Se envía un mensaje de lectura de la Query %d en el Worker %d al Query Control", query_id, worker_id);
-            enviar_mensaje(msg, query_fd); 
-            free(msg);
-        }else if (op == WORKER_FIN_OK) 
+        }
+        else if (op == WORKER_FIN_OK) 
         {
             log_info(logger_master, "## Se terminó la Query %d en el Worker %d", query_id, worker_id);
             enviar_mensaje("FINALIZADA:OK", query_fd); 
-            log_info(logger_master, "## Se desconecta un Query Control. Se finaliza la Query %d con prioridad %d. Nivel multiprocesamiento %d",query_id, query->prioridad, workers_count);
+
+            pthread_mutex_lock(&mutex_workers);
+            int current_wc = workers_count;
+            pthread_mutex_unlock(&mutex_workers);
+
+            log_info(logger_master, "## Se desconecta un Query Control. Se finaliza la Query %d con prioridad %d. Nivel multiprocesamiento %d",query_id, query->prioridad, current_wc);
             break;
         }else if (op == WORKER_DESALOJADO_PC) 
         {
@@ -286,7 +301,7 @@ void* forward_worker_to_query(void* arg) {
         {
             log_error(logger_master, "## Finaliza la query %d en el Worker %d por ERROR", query_id, worker_id);
             
-            enviar_mensaje("FINALIZADA:ERROR", query_fd); 
+            enviar_mensaje("FINALIZADA:ERROR", query_fd);
             
             log_info(logger_master, "## Se desconecta un Query Control. Se finaliza la Query %d con ERROR.", query_id);
             
@@ -294,19 +309,22 @@ void* forward_worker_to_query(void* arg) {
         }
 
     }
-
-    // LIBERAR WORKER (Solo si no se murió)
-    if (!error_desconexion) {
+    //LIBERAR WORKER
+    if (!worker_murio && !error_desconexion) {
         pthread_mutex_lock(&mutex_workers);
-        workers[idx_worker].ocupado = false;
-        workers[idx_worker].query_asignada = NULL;
-
-        log_info(logger_master, "Worker %d liberado (pasa a estar disponible).", worker_id);
-        sem_post(&sem_workers_libres);
+        if (workers[idx_worker].worker_id == worker_id) {
+            workers[idx_worker].ocupado = false;
+            workers[idx_worker].query_asignada = NULL;
+            
+            log_info(logger_master, "Worker %d liberado (pasa a estar disponible).", worker_id);
+            
+            sem_post(&sem_workers_libres);
+        }
         pthread_mutex_unlock(&mutex_workers);
     }
 
     if (desalojada) {
+        log_info(logger_master, "Query %d vuelve a READY (PC: %d).", query->id, query->pc);
         agregar_a_ready(query);
     } else {
         close(query_fd);

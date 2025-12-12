@@ -50,24 +50,19 @@ typedef struct forward_args {
     query_t* query;
 } forward_args;
 
-extern t_log* logger_master;
-extern t_worker_entry workers[MAX_WORKERS];
-
 extern pthread_mutex_t mutex_workers;
-
 extern pthread_mutex_t mutex_cola;
-
 extern sem_t sem_queries_ready;
-
 extern sem_t sem_workers_libres;
-
 extern t_list* cola_ready;
- 
-extern bool worker_libre;
-extern int next_query_id;
-extern int tiempo_aging;
+extern int tiempo_aging;      
+extern int next_query_id;    
+extern t_worker_entry workers[MAX_WORKERS];
+extern int workers_count;
+extern t_log* logger_master;
 
 void* forward_worker_to_query(void* arg); 
+int asignar_id();
 void* planificador_fifo(void* _);
 void* planificador_prioridades_aging(void* _);
 void inicializar_plani();
@@ -75,6 +70,6 @@ void agregar_a_ready(query_t* q);
 void hilo_planificador();
 
 int buscar_victima_para_desalojo(int prioridad_nueva);
-void desalojar_worker(int idx_victima);
+void desalojar_worker(int idx_victima,int motivo);
 
 #endif
