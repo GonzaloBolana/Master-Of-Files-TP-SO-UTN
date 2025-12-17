@@ -11,7 +11,6 @@
 #include <commons/config.h>
 #include <commons/collections/list.h>
 
-// Incluimos tus estructuras compartidas
 #include <../src/comunicacion.h>
 #include <../src/estructuras.h>
 
@@ -58,7 +57,7 @@ void atender_page_fault(t_pagina* pagina_pte, char* file_tag_str, int query_id);
 int ejecutar_algoritmo_reemplazo(int query_id, char* file_nuevo, char* tag_nuevo, int pag_nueva);
 int buscar_frame_libre(t_memoria_worker* admin);
 
-// Helpers de Estructuras (si los tenés separados)
+// Helpers de Estructuras
 t_tabla_de_paginas* buscar_tabla_de_paginas(t_memoria_worker* admin, char* file_tag);
 t_tabla_de_paginas* crear_tabla_de_paginas(t_memoria_worker* admin, char* file_tag);
 t_pagina* buscar_pagina_en_tabla(t_tabla_de_paginas* tabla, int numero_pagina);
