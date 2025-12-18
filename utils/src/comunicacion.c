@@ -34,7 +34,7 @@ int iniciar_servidor(char *puerto, t_log *logger)
 	struct addrinfo hints, *servinfo;
 
 	memset(&hints, 0, sizeof(hints));
-	hints.ai_family = AF_INET;//AF_UNSPEC SERIA PARA PROBAR EL TP EN ENTORNO REAL.
+	hints.ai_family = AF_INET;
 	hints.ai_socktype = SOCK_STREAM;
 	hints.ai_flags = AI_PASSIVE;
 
@@ -111,22 +111,17 @@ void* recibir_buffer(int* size, int socket_cliente)
 char* recibir_mensaje(int socket_cliente, t_log *logger)
 {
 
-	// 1. Lee el código de operación primero
     op_code cod_op;
     if (recv(socket_cliente, &cod_op, sizeof(op_code), MSG_WAITALL) <= 0) {
         log_error(logger, "Error al recibir op_code en recibir_mensaje. Desconectado.");
         return NULL;
     }
-
-    // 2. Verifica que sea un MENSAJE
     if (cod_op != MENSAJE) {
         log_warning(logger, "Se esperaba un MENSAJE (op_code %d) pero se recibió %d.", MENSAJE, cod_op);
         return NULL; // Devuelve NULL si no es un mensaje
     }
 
 	int size;
-	// La función recibir_buffer no está definida en el código que me pasaste,
-	// pero asumo que existe y funciona así.
 	char* buffer = recibir_buffer(&size, socket_cliente);
 	if (size > 0) {
 		log_info(logger, "Me llego el mensaje: %s", buffer);
@@ -134,7 +129,6 @@ char* recibir_mensaje(int socket_cliente, t_log *logger)
 	return buffer;
 }
 
-//OK.
 t_list* recibir_paquete(int socket_cliente)
 {
 	int size;
@@ -230,42 +224,40 @@ void enviar_mensaje(char* mensaje, int socket_cliente)
 	eliminar_paquete(paquete);
 }
 
-//OK.
+
 t_buffer * crear_buffer()
 {
 	t_buffer *buffer = malloc(sizeof(t_buffer));
 
 	if (!buffer) { printf("No se pudo reservar buffer\n"); exit(1); }
-	assert(buffer != NULL); //Comprobar que no sea nulo.
+	assert(buffer != NULL); 
 
 	buffer->size = 0;
 	buffer->stream = NULL;
 	
 	return buffer;
 }
-//OK.
+
 t_paquete* crear_paquete(op_code codigo)
 {
 	t_paquete* paquete = malloc(sizeof(t_paquete));
-	  // VERIFICACIÓN AÑADIDA
+
     if (paquete == NULL) {
-        // Informamos del error y devolvemos NULL para que el llamador lo maneje.
         perror("Error al alocar memoria para el paquete");
         return NULL; 
     }
 	paquete->codigo_operacion = codigo;
 	paquete->buffer = crear_buffer();
 
-	    // Ahora también es buena idea verificar el buffer
     if (paquete->buffer == NULL) {
         perror("Error: crear_buffer falló");
-        free(paquete); // Liberamos la memoria que sí se pudo alocar
+        free(paquete); 
         return NULL;
     }
 
 	return paquete;
 }
-//OK.
+
 void agregar_a_paquete(t_paquete* paquete, void* valor, int tamanio)
 {
 	if (!paquete) { printf("❌ paquete NULL\n"); return; }
@@ -286,7 +278,7 @@ void agregar_a_paquete(t_paquete* paquete, void* valor, int tamanio)
     paquete->buffer->size += tamanio + sizeof(int);
 }
 
-//OK.
+
 int enviar_paquete(t_paquete* paquete, int socket_cliente)
 {
 	int bytes = paquete->buffer->size + 2*sizeof(int);
@@ -298,7 +290,7 @@ int enviar_paquete(t_paquete* paquete, int socket_cliente)
 	return resultado;
 }
 
-//OK.
+
 void eliminar_paquete(t_paquete* paquete)
 {
 	free(paquete->buffer->stream);
@@ -306,7 +298,7 @@ void eliminar_paquete(t_paquete* paquete)
 	free(paquete);
 }
 
-//OK.
+
 void liberar_conexion(int socket_cliente)
 {
 	close(socket_cliente);
@@ -319,24 +311,20 @@ void terminar_programa(int conexion, t_log *logger, t_config *config)
 	liberar_conexion(conexion);
 }
 
-//Instrucciones a paquetes.
 
-//Aprovechamos agrear_a_paquete pero solo que ahora serializa campos específicos de una instrucción.
 void agregar_instruccion_a_paquete(t_paquete* paquete, t_instruccion* instruccion) {
-    // Serializamos cada campo de la instrucción.
+   
     agregar_a_paquete(paquete, instruccion->comando, strlen(instruccion->comando) + 1);
     agregar_a_paquete(paquete, instruccion->tabla, strlen(instruccion->tabla) + 1);
     agregar_a_paquete(paquete, &(instruccion->parametro1), sizeof(int));
     if (instruccion->parametro2 != NULL)
         agregar_a_paquete(paquete, instruccion->parametro2, strlen(instruccion->parametro2) + 1);
     else {
-        // Si no hay parámetro 2, enviamos un tamaño 0
         int cero = 0;
         agregar_a_paquete(paquete, &cero, sizeof(int));
     }
 }
 
-//Esta función hace el trabajo inverso de agregar_instruccion_a_paquete(): desarma el buffer recibido y reconstruye las estructuras t_instruccion.
 t_list* recibir_instrucciones(int socket_cliente) {
     t_list* lista = list_create();
     int size;
@@ -346,7 +334,6 @@ t_list* recibir_instrucciones(int socket_cliente) {
     while (desplazamiento < size) {
         t_instruccion* instruccion = malloc(sizeof(t_instruccion));
 
-        // 1) comando
         int tam;
         memcpy(&tam, buffer + desplazamiento, sizeof(int));
         desplazamiento += sizeof(int);
@@ -354,18 +341,15 @@ t_list* recibir_instrucciones(int socket_cliente) {
         memcpy(instruccion->comando, buffer + desplazamiento, tam);
         desplazamiento += tam;
 
-        // 2) tabla
         memcpy(&tam, buffer + desplazamiento, sizeof(int));
         desplazamiento += sizeof(int);
         instruccion->tabla = malloc(tam);
         memcpy(instruccion->tabla, buffer + desplazamiento, tam);
         desplazamiento += tam;
 
-        // 3) parametro1
         memcpy(&(instruccion->parametro1), buffer + desplazamiento, sizeof(int));
         desplazamiento += sizeof(int);
 
-        // 4) parametro2
         memcpy(&tam, buffer + desplazamiento, sizeof(int));
         desplazamiento += sizeof(int);
         if (tam > 0) {
