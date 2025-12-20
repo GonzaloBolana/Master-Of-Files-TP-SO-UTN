@@ -7,6 +7,8 @@ char *punto_montaje;
 int workers_connected = 0;
 pthread_mutex_t mutex_workers_count = PTHREAD_MUTEX_INITIALIZER;
 pthread_mutex_t mutex_bitmap;
+pthread_mutex_t mutex_metada;
+
 
 static int server_fd = -1;
 

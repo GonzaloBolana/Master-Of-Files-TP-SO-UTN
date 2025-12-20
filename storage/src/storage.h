@@ -39,6 +39,7 @@ extern int blocks_count;
 
 extern t_bitarray* g_bitmap;
 extern pthread_mutex_t mutex_bitmap;
+extern pthread_mutex_t mutex_metada;
 extern t_config* blocks_hash_config;
 extern char* path_hash_index;
 

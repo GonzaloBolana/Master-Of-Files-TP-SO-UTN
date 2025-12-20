@@ -232,7 +232,7 @@ int truncar_file_tag(const char* nombre_file, const char* tag, size_t new_size, 
         log_error(logger_storage, "##Query %d - Tag no existe %s:%s", query_id, nombre_file, tag);
         return -1; 
     }
-
+    pthread_mutex_lock(&mutex_metada);
     t_config* cfg = config_create(meta);
     int act = config_get_int_value(cfg, "TAMAÑO");
     int b_act = (act + block_size - 1) / block_size;
@@ -286,6 +286,7 @@ int truncar_file_tag(const char* nombre_file, const char* tag, size_t new_size, 
                     if (stat(p_phys_check, &st_check) == 0 && st_check.st_nlink == 1) {
                         pthread_mutex_lock(&mutex_bitmap);
                         bitarray_clean_bit(g_bitmap, id_fisico);
+                        msync(g_bitmap->bitarray, g_bitmap->size, MS_SYNC);
                         pthread_mutex_unlock(&mutex_bitmap);
                         
                         
@@ -317,6 +318,7 @@ int truncar_file_tag(const char* nombre_file, const char* tag, size_t new_size, 
     config_set_value(cfg, "BLOCKS", nueva_lista);
     config_save(cfg);
     config_destroy(cfg);
+    pthread_mutex_unlock(&mutex_metada);
     free(nueva_lista);
 
     log_info(logger_storage, "##Query %d - File Truncado %s:%s - Tamaño: %ld", query_id, nombre_file, tag, new_size);
@@ -350,10 +352,12 @@ int escribir_bloque_logico(char* nombre_file, char* tag, int nro_pag, void* dato
 
     // 1. Reservar Físico
     int libre = -1;
+
     pthread_mutex_lock(&mutex_bitmap);
     for(int i=0; i<blocks_count; i++) {
         if(!bitarray_test_bit(g_bitmap, i)) {
             bitarray_set_bit(g_bitmap, i);
+            msync(g_bitmap->bitarray, g_bitmap->size, MS_SYNC);
             libre = i;
             break;
         }
@@ -381,6 +385,7 @@ int escribir_bloque_logico(char* nombre_file, char* tag, int nro_pag, void* dato
     //4. ACTUALIZAR METADATA
     char path_meta[PATH_MAX]; 
     snprintf(path_meta, PATH_MAX, "%s/%s/%s/metadata.config", path_files, nombre_file, tag);
+    pthread_mutex_lock(&mutex_metada);
     
     t_config* cfg = config_create(path_meta);
     if (cfg) {
@@ -408,7 +413,9 @@ int escribir_bloque_logico(char* nombre_file, char* tag, int nro_pag, void* dato
         config_save(cfg);
         config_destroy(cfg);
         free(nueva_lista);
+    
     }
+    pthread_mutex_unlock(&mutex_metada);
     
     log_info(logger_storage, "##Query %d - Bloque Lógico Escrito %s:%s - Número de Bloque: %d", 
              query_id, nombre_file, tag, nro_pag);
