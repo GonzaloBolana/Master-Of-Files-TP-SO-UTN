@@ -10,6 +10,15 @@ void agregar_a_ready(query_t* q) {
     list_add(cola_ready, q);
     pthread_mutex_unlock(&mutex_cola);
     sem_post(&sem_queries_ready);
+    char * algoritmo_planificacion = config_get_string_value(config,"ALGORITMO_PLANIFICACION");
+    if (strcmp(algoritmo_planificacion, "PRIORIDADES") == 0)
+    {
+        int idx_victima = buscar_victima_para_el_desalojo(q->prioridad);
+        if(idx_victima != -1)
+        {
+            desalojar_worker(idx_victima,MOTIVO_PRIORIDAD);
+        }
+    }
 }
 
 query_t* obtener_siguiente_ready() {
@@ -32,7 +41,6 @@ int asignar_id() {
     pthread_mutex_unlock(&mutex_id);
     return id;
 }
-
 
 void despachar_query_a_worker(query_t* q) {
     pthread_mutex_lock(&mutex_workers);
