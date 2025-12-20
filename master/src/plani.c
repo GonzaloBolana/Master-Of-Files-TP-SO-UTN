@@ -142,7 +142,32 @@ void* aging_thread(void* _) {
         query_t* mejor_ready = NULL;
 
         if (!list_is_empty(cola_ready)) {
-            for (int i = 0; i < list_size(cola_ready); i++) {
+            for (int i = 0; i < MAX_WORKERS; i++) {
+                if (workers[i].ocupado && workers[i].query_asignada != NULL) {
+                    int prio_running = workers[i].query_asignada->prioridad;
+                    int prio_ready = mejor_ready->prioridad;
+
+                    if (prio_ready < prio_running) {
+                        log_info(logger_master, "[AGING] Interrupción: Query en Ready %d (Prio %d) gana a Worker %d (Prio %d).", 
+                                 mejor_ready->id, prio_ready, workers[i].worker_id, prio_running);
+                        
+                        int fd_victima = workers[i].fd;
+                        int w_id = workers[i].worker_id;
+                        int q_id = workers[i].query_asignada->id;
+                        int q_prio = workers[i].query_asignada->prioridad;
+
+                        workers[i].query_asignada = NULL;
+
+        log_info(logger_master, "## Se desaloja la Query %d (%d) del Worker %d - Motivo: PRIORIDAD", 
+                                 q_id, q_prio, w_id);
+                    
+                        op_code op = MASTER_DESALOJAR;
+                        send(fd_victima, &op, sizeof(op_code), 0);
+                    }
+                }
+            }
+            
+for (int i = 0; i < list_size(cola_ready); i++) {
                 query_t* q = list_get(cola_ready, i);
                 // Bajamos prioridad (mejoramos)
                 if (q->prioridad > 0) {
