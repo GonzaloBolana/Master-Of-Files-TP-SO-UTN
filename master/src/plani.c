@@ -10,7 +10,7 @@ void agregar_a_ready(query_t* q) {
     list_add(cola_ready, q);
     pthread_mutex_unlock(&mutex_cola);
     sem_post(&sem_queries_ready);
-    char * algoritmo_planificacion = config_get_string_value(config,"ALGORITMO_PLANIFICACION");
+    algoritmo_planificacion = config_get_string_value(config,"ALGORITMO_PLANIFICACION");
     if (strcmp(algoritmo_planificacion, "PRIORIDADES") == 0)
     {
         int idx_victima = buscar_victima_para_el_desalojo(q->prioridad);
