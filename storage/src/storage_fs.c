@@ -681,12 +681,10 @@ int marcar_commit(char* nombre_file, char* tag, int query_id) {
                             if (i > 0) string_append(&nueva_lista, ",");
                             
                             if (i == index_bloque_logico) {
-                                // ACÁ PONEMOS EL NUEVO ID (el del bloque deduplicado)
                                 char* num = string_itoa(id_nuevo_bloque);
                                 string_append(&nueva_lista, num);
                                 free(num);
                             } else {
-                                // Dejamos el ID que ya estaba
                                 string_append(&nueva_lista, bloques_str[i]);
                             }
                         }
@@ -696,12 +694,11 @@ int marcar_commit(char* nombre_file, char* tag, int query_id) {
                         config_set_value(cfg_update, "BLOCKS", nueva_lista);
                         config_save(cfg_update);
                         
-                        // Limpieza
                         config_destroy(cfg_update);
                         free(nueva_lista);
                     }
                     pthread_mutex_unlock(&mutex_metada);
-                    // ---------------------------------------------------------
+
                 }
             } 
             else {
@@ -715,7 +712,6 @@ int marcar_commit(char* nombre_file, char* tag, int query_id) {
     closedir(d);
 
     // 4. CAMBIAR ESTADO A COMMITED
-    // También protegemos esto con mutex por las dudas
     pthread_mutex_lock(&mutex_metada);
     t_config* cfg = config_create(path_meta);
     if (cfg) {
