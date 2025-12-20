@@ -14,6 +14,7 @@ sem_t sem_workers_libres;
 t_list* cola_ready; 
 int tiempo_aging = 0;
 int next_query_id = 0;
+char* algoritmo_planificacion;
 
 // Prototipos locales
 void worker_conexion(int cliente_fd);
@@ -35,7 +36,7 @@ int main(int argc, char* argv[])
     config_master = iniciar_config(archivo_config);
 
     char* puerto_escucha = config_get_string_value(config_master, "PUERTO_ESCUCHA");
-    char* algoritmo_planificacion = config_get_string_value(config_master, "ALGORITMO_PLANIFICACION");
+    algoritmo_planificacion = config_get_string_value(config_master, "ALGORITMO_PLANIFICACION");
     if (algoritmo_planificacion == NULL) {
     log_error(logger_master, "No se pudo leer ALGORITMO_PLANIFICACION del config.");
     exit(EXIT_FAILURE);
