@@ -582,94 +582,151 @@ void eliminar_tag(char* nombre_file, char* tag, int query_id) {
 }
 int marcar_commit(char* nombre_file, char* tag, int query_id) {
     aplicar_retardo_operacion();
+    
     char path_tag[PATH_MAX];
     snprintf(path_tag, PATH_MAX, "%s/%s/%s", path_files, nombre_file, tag);
-    char path_meta[PATH_MAX]; snprintf(path_meta, PATH_MAX, "%s/metadata.config", path_tag);
+    
+    char path_meta[PATH_MAX]; 
+    snprintf(path_meta, PATH_MAX, "%s/metadata.config", path_tag);
 
+    // Si no existe metadata, abortamos
     if (access(path_meta, F_OK) == -1) return -1;
 
     char path_logical[PATH_MAX]; 
     snprintf(path_logical, PATH_MAX, "%s/logical_blocks", path_tag);
 
     DIR* d = opendir(path_logical);
-    if (d) {
-        struct dirent* ent;
-        while ((ent = readdir(d)) != NULL) {
-            if (ent->d_type == DT_REG) {
-                char p_log[PATH_MAX]; 
-                snprintf(p_log, PATH_MAX, "%s/%s", path_logical, ent->d_name);
-                
-                // 1. Identificar Bloque Físico ACTUAL
-                struct stat st_log;
-                stat(p_log, &st_log);
-                
-                int id_fisico_actual = -1;
-                char nombre_fisico_actual[50] = "UNKNOWN";
+    if (!d) return -1;
 
-                for(int i=0; i<blocks_count; i++) {
-                    char p_phys_temp[PATH_MAX];
-                    snprintf(p_phys_temp, PATH_MAX, "%s/block%04d.dat", path_physical, i);
-                    struct stat st_phys;
-                    if(stat(p_phys_temp, &st_phys) == 0) {
-                        if (st_phys.st_ino == st_log.st_ino) {
-                            id_fisico_actual = i;
-                            sprintf(nombre_fisico_actual, "block%04d", i);
-                            break;
-                        }
+    struct dirent* ent;
+    while ((ent = readdir(d)) != NULL) {
+        if (ent->d_type == DT_REG) {
+            char p_log[PATH_MAX]; 
+            snprintf(p_log, PATH_MAX, "%s/%s", path_logical, ent->d_name);
+            
+            struct stat st_log;
+            stat(p_log, &st_log);
+            
+            int id_fisico_actual = -1;
+            char nombre_fisico_actual[50] = "UNKNOWN";
+
+            for(int i=0; i<blocks_count; i++) {
+                char p_phys_temp[PATH_MAX];
+                snprintf(p_phys_temp, PATH_MAX, "%s/block%04d.dat", path_physical, i);
+                struct stat st_phys;
+                if(stat(p_phys_temp, &st_phys) == 0) {
+                    if (st_phys.st_ino == st_log.st_ino) {
+                        id_fisico_actual = i;
+                        sprintf(nombre_fisico_actual, "block%04d", i);
+                        break;
                     }
                 }
-
-                FILE* f = fopen(p_log, "rb");
-                if (!f) continue;
-                void* buffer = malloc(block_size);
-                fread(buffer, 1, block_size, f);
-                fclose(f);
-
-                char* hash = calcular_md5_bloque(buffer, block_size);
-                free(buffer);
-
-                if (config_has_property(blocks_hash_config, hash)) {
-                    char* block_existente_nombre = config_get_string_value(blocks_hash_config, hash);
-                    
-                    if (strcmp(nombre_fisico_actual, block_existente_nombre) != 0) {
-                        char p_fisico_destino[PATH_MAX];
-                        snprintf(p_fisico_destino, PATH_MAX, "%s/%s.dat", path_physical, block_existente_nombre);
-
-                        
-                        log_info(logger_storage, "##Query %d - %s:%s Bloque Lógico %s se reasigna de %s a %s", 
-                                 query_id, nombre_file, tag, ent->d_name, nombre_fisico_actual, block_existente_nombre);
-
-                        unlink(p_log);
-                        link(p_fisico_destino, p_log);
-
-                        if (id_fisico_actual != -1) {
-                            pthread_mutex_lock(&mutex_bitmap);
-                            bitarray_clean_bit(g_bitmap, id_fisico_actual);
-                            pthread_mutex_unlock(&mutex_bitmap);
-                            
-                        
-                            log_info(logger_storage, "##Query %d - Bloque Físico Liberado - Número de Bloque: %d", query_id, id_fisico_actual);
-                        }
-                    }
-                } 
-                else {
-                    config_set_value(blocks_hash_config, hash, nombre_fisico_actual);
-                }
-                free(hash);
             }
+
+            FILE* f = fopen(p_log, "rb");
+            if (!f) continue;
+            void* buffer = malloc(block_size);
+            fread(buffer, 1, block_size, f);
+            fclose(f);
+
+            char* hash = calcular_md5_bloque(buffer, block_size);
+            free(buffer);
+
+            if (config_has_property(blocks_hash_config, hash)) {
+                char* block_existente_nombre = config_get_string_value(blocks_hash_config, hash);
+                
+                // Si el bloque físico actual NO es el que ya existe en la hash table
+                if (strcmp(nombre_fisico_actual, block_existente_nombre) != 0) {
+                    
+                    char p_fisico_destino[PATH_MAX];
+                    snprintf(p_fisico_destino, PATH_MAX, "%s/%s.dat", path_physical, block_existente_nombre);
+
+                    log_info(logger_storage, "##Query %d - %s:%s Bloque Lógico %s se reasigna de %s a %s (Deduplicación)", 
+                             query_id, nombre_file, tag, ent->d_name, nombre_fisico_actual, block_existente_nombre);
+
+                    // A. Cambiar Hardlink en File System
+                    unlink(p_log);
+                    link(p_fisico_destino, p_log);
+
+                    // B. Liberar Bloque Físico Anterior (Bitmap)
+                    if (id_fisico_actual != -1) {
+                        pthread_mutex_lock(&mutex_bitmap);
+                        bitarray_clean_bit(g_bitmap, id_fisico_actual);
+                        msync(g_bitmap->bitarray, g_bitmap->size, MS_SYNC); 
+                        pthread_mutex_unlock(&mutex_bitmap);
+                        
+                        log_info(logger_storage, "##Query %d - Bloque Físico Liberado - Número de Bloque: %d", query_id, id_fisico_actual);
+                    }
+                    
+                    int id_nuevo_bloque = atoi(block_existente_nombre + 5); 
+
+                    pthread_mutex_lock(&mutex_metada);
+                    
+                    t_config* cfg_update = config_create(path_meta);
+                    if (cfg_update) {
+                        char** bloques_str = config_get_array_value(cfg_update, "BLOCKS");
+                        
+                        // Calcular longitud del array
+                        int len = 0; 
+                        while(bloques_str && bloques_str[len]) len++;
+
+                        // 3. Reconstruir el string de la lista BLOCKS=[...]
+                        char* nueva_lista = string_new();
+                        string_append(&nueva_lista, "[");
+                        
+                        // El nombre del archivo lógico es su índice (ej: "0.dat" -> index 0)
+                        int index_bloque_logico = atoi(ent->d_name);
+
+                        for (int i = 0; i < len; i++) {
+                            if (i > 0) string_append(&nueva_lista, ",");
+                            
+                            if (i == index_bloque_logico) {
+                                // ACÁ PONEMOS EL NUEVO ID (el del bloque deduplicado)
+                                char* num = string_itoa(id_nuevo_bloque);
+                                string_append(&nueva_lista, num);
+                                free(num);
+                            } else {
+                                // Dejamos el ID que ya estaba
+                                string_append(&nueva_lista, bloques_str[i]);
+                            }
+                        }
+                        string_append(&nueva_lista, "]");
+                        
+                        // 4. Guardar cambios
+                        config_set_value(cfg_update, "BLOCKS", nueva_lista);
+                        config_save(cfg_update);
+                        
+                        // Limpieza
+                        config_destroy(cfg_update);
+                        free(nueva_lista);
+                    }
+                    pthread_mutex_unlock(&mutex_metada);
+                    // ---------------------------------------------------------
+                }
+            } 
+            else {
+                // Si el hash NO existe, lo registramos
+                config_set_value(blocks_hash_config, hash, nombre_fisico_actual);
+                config_save(blocks_hash_config); // Guardamos la tabla de hashes
+            }
+            free(hash);
         }
-        closedir(d);
     }
-    else return -1; 
+    closedir(d);
 
-    if (blocks_hash_config) config_save(blocks_hash_config);
-
+    // 4. CAMBIAR ESTADO A COMMITED
+    // También protegemos esto con mutex por las dudas
+    pthread_mutex_lock(&mutex_metada);
     t_config* cfg = config_create(path_meta);
     if (cfg) {
         config_set_value(cfg, "ESTADO", "COMMITED");
         config_save(cfg);
         config_destroy(cfg);
-    } else return -1; 
+    } else {
+        pthread_mutex_unlock(&mutex_metada);
+        return -1; 
+    }
+    pthread_mutex_unlock(&mutex_metada);
     
     log_info(logger_storage, "##Query %d - Commit de File:Tag %s:%s", query_id, nombre_file, tag);
     return 0;
