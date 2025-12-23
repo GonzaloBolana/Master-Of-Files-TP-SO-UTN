@@ -9,16 +9,17 @@ void agregar_a_ready(query_t* q) {
     pthread_mutex_lock(&mutex_cola);
     list_add(cola_ready, q);
     pthread_mutex_unlock(&mutex_cola);
-    sem_post(&sem_queries_ready);
-    algoritmo_planificacion = config_get_string_value(config,"ALGORITMO_PLANIFICACION");
+
     if (strcmp(algoritmo_planificacion, "PRIORIDADES") == 0)
     {
-        int idx_victima = buscar_victima_para_el_desalojo(q->prioridad);
+        int idx_victima = buscar_victima_para_desalojo(q->prioridad);
         if(idx_victima != -1)
         {
-            desalojar_worker(idx_victima,MOTIVO_PRIORIDAD);
+            desalojar_worker(idx_victima, MOTIVO_PRIORIDAD);
         }
     }
+
+    sem_post(&sem_queries_ready);
 }
 
 query_t* obtener_siguiente_ready() {
@@ -218,44 +219,25 @@ query_t* obtener_siguiente_ready_prioridad() {
     pthread_mutex_unlock(&mutex_cola);
     return q;
 }
- 
+
 void* planificador_prioridades_aging(void* _) {
-    // Lanzar hilo de aging
     pthread_t hilo_aging;
     pthread_create(&hilo_aging, NULL, aging_thread, NULL);
     pthread_detach(hilo_aging);
 
+    log_info(logger_master, "[PLANIFICADOR] Iniciando algoritmo PRIORIDADES con AGING");
+
     while (1) {
         sem_wait(&sem_queries_ready);
-        
+        sem_wait(&sem_workers_libres); 
+
         query_t* q_nueva = obtener_siguiente_ready_prioridad();
 
-        if (sem_trywait(&sem_workers_libres) == 0) {
-            log_info(logger_master, "[PRIORIDADES] Worker libre encontrado. Despachando Query %d.", q_nueva->id);
-            despachar_query_a_worker(q_nueva);
+        if (q_nueva == NULL) {
+            sem_post(&sem_workers_libres);
             continue;
         }
 
-        int idx_victima = buscar_victima_para_desalojo(q_nueva->prioridad);
-        if (idx_victima == -1) {
-
-            log_info(logger_master, "[PRIORIDADES] Workers ocupados, sin víctima. Query %d vuelve a READY.", q_nueva->id);
-
-            pthread_mutex_lock(&mutex_cola);
-            list_add_in_index(cola_ready, 0, q_nueva);
-            pthread_mutex_unlock(&mutex_cola);
-            
-            sem_post(&sem_queries_ready); 
-            
-            // Esperamos un tiempo antes de volver a intentar
-            usleep(500000); // 0.5 segundos
-            continue;
-        }
-        
-        desalojar_worker(idx_victima, MOTIVO_PRIORIDAD);
-
-        sem_wait(&sem_workers_libres); 
-        
         despachar_query_a_worker(q_nueva);
     }
     return NULL;

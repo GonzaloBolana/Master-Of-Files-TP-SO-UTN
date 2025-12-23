@@ -3,8 +3,6 @@
 t_log *logger_query;
 t_config* config_query;
 
-// Ya no necesitamos la función de leer instrucciones
-// t_list* leer_instrucciones_query(char* path_query); 
 
 int main(int argc, char* argv[])
 {

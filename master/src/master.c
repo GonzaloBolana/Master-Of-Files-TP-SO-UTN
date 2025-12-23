@@ -6,7 +6,7 @@ t_config* config_master;
 t_worker_entry workers[MAX_WORKERS];
 int workers_count = 0;
 
-// Semáforos y Mutex (Definidos aquí, extern en plani.h)
+// Semáforos y Mutex
 pthread_mutex_t mutex_workers = PTHREAD_MUTEX_INITIALIZER; 
 pthread_mutex_t mutex_cola = PTHREAD_MUTEX_INITIALIZER;
 sem_t sem_queries_ready;
